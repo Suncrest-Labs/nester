@@ -27,6 +27,8 @@ import json
 import pathlib
 from typing import Any
 
+import utils.transport
+import utils.session
 # Targets, mirrored from slo_alerts.yml. Kept in one place here so a dashboard
 # cannot display a target the alerts do not enforce.
 FAST_BURN_MULTIPLIER = 13.44
