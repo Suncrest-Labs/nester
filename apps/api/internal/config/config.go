@@ -1508,6 +1508,15 @@ func (c *Config) validate(loader *envLoader) {
 		loader.addError("RPC_RETRY_* configuration is invalid: " + err.Error())
 	}
 
+	if c.rpcBudget.enabled {
+		if err := c.rpcBudget.SorobanRPCPolicy().Validate(); err != nil {
+			loader.addError("RPC_BUDGET_SOROBAN_* configuration is invalid: " + err.Error())
+		}
+		if err := c.rpcBudget.HorizonPolicy().Validate(); err != nil {
+			loader.addError("RPC_BUDGET_HORIZON_* configuration is invalid: " + err.Error())
+		}
+	}
+
 	if c.transactionPoller.interval <= 0 {
 		loader.addError("TX_POLLER_INTERVAL must be greater than 0")
 	}
