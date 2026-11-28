@@ -9,7 +9,7 @@ Every environment variable read by `apps/api/internal/config` at startup. Regene
 - **Mainnet**: constraints enforced at startup, and defaults that are unsafe or must be set deliberately on mainnet.
 - Values are read from the process environment first, then a local `.env`. Empty values count as unset.
 
-151 variables: 5 always required, 8 secret.
+158 variables: 5 always required, 8 secret.
 
 | Name | Type | Default | Required | Secret | Mainnet |
 | --- | --- | --- | --- | --- | --- |
