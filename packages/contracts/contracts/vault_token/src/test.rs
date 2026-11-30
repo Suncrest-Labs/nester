@@ -533,31 +533,50 @@ fn set_total_assets_updates_value() {
 #[test]
 fn pure_shares_for_deposit_first() {
     // total_supply == 0 → 1:1
-    assert_eq!(crate::shares_for_deposit_math(1_000, 0, 0), 1_000);
+    let env = Env::default();
+    assert_eq!(crate::shares_for_deposit_math(&env, 1_000, 0, 0), 1_000);
 }
 
 #[test]
 fn pure_shares_for_deposit_proportional() {
     // 1_000 into vault with 10_000 supply / 20_000 assets → 500 shares
-    assert_eq!(crate::shares_for_deposit_math(1_000, 10_000, 20_000), 500);
+    let env = Env::default();
+    assert_eq!(crate::shares_for_deposit_math(&env, 1_000, 10_000, 20_000), 500);
 }
 
 #[test]
 fn pure_amount_for_shares_no_supply() {
     // total_supply == 0 → 1:1
-    assert_eq!(crate::amount_for_shares_math(500, 0, 0), 500);
+    let env = Env::default();
+    assert_eq!(crate::amount_for_shares_math(&env, 500, 0, 0), 500);
 }
 
 #[test]
 fn pure_amount_for_shares_proportional() {
     // 500 shares of 10_000 supply backed by 20_000 assets → 1_000
-    assert_eq!(crate::amount_for_shares_math(500, 10_000, 20_000), 1_000);
+    let env = Env::default();
+    assert_eq!(crate::amount_for_shares_math(&env, 500, 10_000, 20_000), 1_000);
 }
 
 #[test]
 fn pure_floor_division_truncates() {
     // 1 share of 3 supply backed by 10 assets → floor(10/3) = 3
-    assert_eq!(crate::amount_for_shares_math(1, 3, 10), 3);
+    let env = Env::default();
+    assert_eq!(crate::amount_for_shares_math(&env, 1, 3, 10), 3);
+}
+
+#[test]
+#[should_panic]
+fn pure_conversion_math_rejects_product_overflow() {
+    let env = Env::default();
+    crate::shares_for_deposit_math(&env, i128::MAX / 2 + 1, 3, 1);
+}
+
+#[test]
+#[should_panic]
+fn pure_conversion_math_rejects_reverse_product_overflow() {
+    let env = Env::default();
+    crate::amount_for_shares_math(&env, i128::MAX / 2 + 1, 1, 3);
 }
 
 // ---------------------------------------------------------------------------
