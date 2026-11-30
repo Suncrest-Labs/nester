@@ -245,26 +245,26 @@ impl VaultTokenContract {
     /// Preview: shares a deposit of `amount` would mint **right now**.
     /// Does not change state.
     pub fn shares_for_deposit(env: Env, amount: i128) -> i128 {
-        shares_for_deposit_math(amount, get_total_supply(&env), get_total_assets(&env))
+        shares_for_deposit_math(&env, amount, get_total_supply(&env), get_total_assets(&env))
     }
 
     /// Preview: underlying that `shares` would redeem for **right now**.
     /// Does not change state.
     pub fn amount_for_shares(env: Env, shares: i128) -> i128 {
-        amount_for_shares_math(shares, get_total_supply(&env), get_total_assets(&env))
+        amount_for_shares_math(&env, shares, get_total_supply(&env), get_total_assets(&env))
     }
 
     /// Price per share. Uses 10,000,000 as the 1.0 unit denominator since decimals is 7.
     pub fn share_price(env: Env) -> i128 {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        amount_for_shares_math(10_000_000, total_supply, total_assets)
+        amount_for_shares_math(&env, 10_000_000, total_supply, total_assets)
     }
 
     /// Calculates underlying asset value corresponding to the user's current token balance.
     pub fn underlying_balance(env: Env, user: Address) -> i128 {
         let balance = get_balance(&env, &user);
-        amount_for_shares_math(balance, get_total_supply(&env), get_total_assets(&env))
+        amount_for_shares_math(&env, balance, get_total_supply(&env), get_total_assets(&env))
     }
 
     // -----------------------------------------------------------------------
@@ -283,7 +283,7 @@ impl VaultTokenContract {
         require_vault(&env);
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        let shares = shares_for_deposit_math(amount, total_supply, total_assets);
+        let shares = shares_for_deposit_math(&env, amount, total_supply, total_assets);
         receive_balance(&env, &to, shares);
         set_total_supply(&env, total_supply + shares);
         set_total_assets(&env, total_assets + amount);
@@ -310,7 +310,7 @@ impl VaultTokenContract {
         require_vault(&env);
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        let amount = amount_for_shares_math(shares, total_supply, total_assets);
+        let amount = amount_for_shares_math(&env, shares, total_supply, total_assets);
         spend_balance(&env, &from, shares);
         set_total_supply(&env, total_supply - shares);
         set_total_assets(&env, total_assets - amount);
@@ -345,22 +345,28 @@ impl VaultTokenContract {
 ///
 /// * First deposit (`total_supply == 0`): issues 1:1.
 /// * Subsequent: `floor(amount * total_supply / total_assets)`.
-pub fn shares_for_deposit_math(amount: i128, total_supply: i128, total_assets: i128) -> i128 {
+pub fn shares_for_deposit_math(env: &Env, amount: i128, total_supply: i128, total_assets: i128) -> i128 {
     if total_supply == 0 || total_assets == 0 {
         amount
     } else {
-        amount * total_supply / total_assets
+        amount
+            .checked_mul(total_supply)
+            .and_then(|product| product.checked_div(total_assets))
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::ArithmeticOverflow))
     }
 }
 
 /// Underlying amount for `shares`.
 ///
 /// `floor(shares * total_assets / total_supply)`.
-pub fn amount_for_shares_math(shares: i128, total_supply: i128, total_assets: i128) -> i128 {
+pub fn amount_for_shares_math(env: &Env, shares: i128, total_supply: i128, total_assets: i128) -> i128 {
     if total_supply == 0 {
         shares
     } else {
-        shares * total_assets / total_supply
+        shares
+            .checked_mul(total_assets)
+            .and_then(|product| product.checked_div(total_supply))
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::ArithmeticOverflow))
     }
 }
 
