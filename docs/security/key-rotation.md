@@ -154,15 +154,8 @@ Rotate to a new key **without downtime and without losing decryptability**:
 
 ## Rehearsal
 
-A rotation rehearsal was performed on staging on 2024-11-22. See
-`docs/security/key-rotation-rehearsal-20241122-staging.md` for:
-- Actual timings (19 minutes wall-clock for all three key types)
-- Observed downtime (13 seconds cumulative)
-- Tooling gaps and recommendations
-- Production rotation checklist
-
-Key findings:
-- Account cipher rotation took 8.5 minutes for 47 rows
-- JWT rotation invalidates **all active sessions** immediately
-- Signer key rotation is fast (5 minutes) with zero user impact
-- The `rotate-cipher` command is now available at `apps/api/cmd/rotate-cipher/`
+Not yet performed. Run the rotation on staging with production-like
+configuration and record timings, downtime and tooling gaps in a copy of
+`docs/security/key-rotation-rehearsal-template.md` (#1551). The
+`rotate-cipher` command for account-cipher ciphertext is at
+`apps/api/cmd/rotate-cipher/`; `scripts/rotate-keys.sh` wraps it for operators.

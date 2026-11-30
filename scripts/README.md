@@ -42,4 +42,4 @@ See `docs/security/key-rotation-rehearsal-template.md` for the log structure.
 
 - `apps/api/cmd/rotate-cipher/` - Automated re-encryption tool for account cipher rotation
 - `docs/security/key-rotation.md` - Full rotation procedures
-- `docs/security/key-rotation-rehearsal-20241122-staging.md` - Example rehearsal log with timings
+- `docs/security/key-rotation-rehearsal-template.md` - Template for recording a rehearsal

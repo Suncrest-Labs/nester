@@ -3,7 +3,8 @@
 // docs/security/key-rotation.md.
 //
 // Usage:
-//   rotate-cipher --from=v1 --to=v2 [--dry-run] [--batch-size=10]
+//
+//	rotate-cipher --from=v1 --to=v2 [--dry-run] [--batch-size=10]
 //
 // This command reads rows encrypted with the --from version, decrypts them,
 // re-encrypts with the --to version, and updates the row in a single
@@ -16,8 +17,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -82,7 +81,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	cipher, err := crypto.NewAccountCipher(cfg.AccountCipher())
+	// The target version is the active key, so Encrypt seals with --to while
+	// every configured version (including --from) can still decrypt.
+	cipher, err := crypto.NewAccountCipherWithKeys(*toVersion, keys, cfg.AccountCipher().FingerprintKey())
 	if err != nil {
 		logger.Error("failed to initialize cipher", "error", err)
 		os.Exit(1)
@@ -222,28 +223,10 @@ func rotateWebhookSecrets(
 		}
 
 		for _, r := range batch {
-			// Decrypt with old key
-			envelope := crypto.CipherEnvelope{
-				Ciphertext: r.ciphertext,
-				Version:    r.version,
-			}
-			plaintext, err := cipher.Decrypt(envelope)
+			newEnvelope, err := reencrypt(cipher, r.ciphertext, r.version, toVersion)
 			if err != nil {
 				tx.Rollback(ctx)
-				return fmt.Errorf("decrypt row %s: %w", r.id, err)
-			}
-
-			// Re-encrypt with new key
-			newEnvelope, err := cipher.Encrypt(plaintext)
-			if err != nil {
-				tx.Rollback(ctx)
-				return fmt.Errorf("encrypt row %s: %w", r.id, err)
-			}
-
-			// Verify the version is what we expect
-			if newEnvelope.Version != toVersion {
-				tx.Rollback(ctx)
-				return fmt.Errorf("expected version %s but got %s", toVersion, newEnvelope.Version)
+				return fmt.Errorf("row %s: %w", r.id, err)
 			}
 
 			// Update the row
@@ -251,7 +234,7 @@ func rotateWebhookSecrets(
 				UPDATE webhooks
 				SET secret = $1, secret_key_version = $2
 				WHERE id = $3 AND secret_key_version = $4
-			`, newEnvelope.Ciphertext, newEnvelope.Version, r.id, fromVersion)
+			`, newEnvelope.Ciphertext, newEnvelope.KeyVersion, r.id, fromVersion)
 			if err != nil {
 				tx.Rollback(ctx)
 				return fmt.Errorf("update row %s: %w", r.id, err)
@@ -296,4 +279,21 @@ func rotateWebhookSecrets(
 	)
 
 	return nil
+}
+
+// reencrypt opens a ciphertext sealed under fromVersion and seals the plaintext
+// again under the cipher's active key, which must be toVersion.
+func reencrypt(cipher *crypto.AccountCipher, ciphertext []byte, fromVersion, toVersion string) (crypto.CipherEnvelope, error) {
+	plaintext, err := cipher.Decrypt(crypto.CipherEnvelope{KeyVersion: fromVersion, Ciphertext: ciphertext})
+	if err != nil {
+		return crypto.CipherEnvelope{}, fmt.Errorf("decrypt: %w", err)
+	}
+	envelope, err := cipher.Encrypt(plaintext)
+	if err != nil {
+		return crypto.CipherEnvelope{}, fmt.Errorf("encrypt: %w", err)
+	}
+	if envelope.KeyVersion != toVersion {
+		return crypto.CipherEnvelope{}, fmt.Errorf("expected key version %s but got %s", toVersion, envelope.KeyVersion)
+	}
+	return envelope, nil
 }

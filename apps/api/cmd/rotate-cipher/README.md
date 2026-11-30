@@ -38,36 +38,15 @@ go run ./apps/api/cmd/rotate-cipher --from=v1 --to=v2 --batch-size=10
 
 ## Performance
 
-Based on staging rehearsal (2024-11-22):
-- **~3 seconds per row** for webhook secrets
-- 47 rows rotated in 125 seconds
-- Progress logged with ETA every batch
-
-For production estimation:
-```
-Estimated time = (row_count / batch_size) × (batch_size × 3s)
-                ≈ row_count × 3s
-```
-
-Example: 1000 webhook secrets ≈ 50 minutes
+Not yet measured: no rehearsal has been run with this tool. Record the
+per-row rate from the first staging dry run and rotation in a copy of
+`docs/security/key-rotation-rehearsal-template.md`, and update this section.
 
 ## Output
 
-Dry run:
-```
-[2024-11-22T14:43:00Z] INFO DRY RUN: counting rows to re-encrypt
-[2024-11-22T14:43:00Z] INFO dry run complete webhooks_to_rotate=47 total_rows=47
-[2024-11-22T14:43:00Z] INFO estimated time seconds=141 minutes=2 duration=2m21s
-```
-
-Actual rotation:
-```
-[2024-11-22T14:45:00Z] INFO rotating webhook secrets total_rows=47 batch_size=10
-[2024-11-22T14:45:12Z] INFO batch complete processed=10 total=47 percent=21.3% rate_per_sec=0.83 elapsed=12s eta=45s
-[2024-11-22T14:45:24Z] INFO batch complete processed=20 total=47 percent=42.6% rate_per_sec=0.83 elapsed=24s eta=33s
-...
-[2024-11-22T14:47:05Z] INFO webhook rotation complete rows_rotated=47 duration=2m5s rate_per_sec=0.38
-```
+The command logs JSON: a dry-run row count and time estimate, one line per
+committed batch (processed, total, percent, rate, ETA), and a completion line
+with rows rotated and duration.
 
 ## Error Handling
 
@@ -110,5 +89,5 @@ SELECT secret_key_version, COUNT(*) FROM webhooks GROUP BY secret_key_version;
 ## See Also
 
 - `docs/security/key-rotation.md` - Full rotation runbook
-- `docs/security/key-rotation-rehearsal-20241122-staging.md` - Rehearsal log with timings
+- `docs/security/key-rotation-rehearsal-template.md` - Template for recording a rehearsal
 - `scripts/rotate-keys.sh` - Interactive rotation script for operators
