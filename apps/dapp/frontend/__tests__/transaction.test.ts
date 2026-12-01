@@ -65,9 +65,11 @@ function builtTx(maxTime: number, xdr = "xdr") {
 describe("signTransaction wallet network guard", () => {
   beforeEach(() => {
     window.localStorage.setItem("nester_network_id", "mainnet");
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "Public Global Stellar Network ; September 2015");
     getNetwork.mockReset();
     walletSign.mockReset();
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("blocks signing when the wallet is on testnet and the dapp on mainnet", async () => {
     getNetwork.mockResolvedValue({

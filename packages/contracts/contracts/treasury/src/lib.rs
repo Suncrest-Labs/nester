@@ -400,7 +400,6 @@ impl TreasuryContract {
         AccessControl::has_role(&env, &account, role)
     }
 
-
     /// Propose a new admin (step 1 of 2). The current admin keeps the role
     /// until the successor calls `accept_admin`.
     pub fn transfer_admin(env: Env, current_admin: Address, new_admin: Address) {

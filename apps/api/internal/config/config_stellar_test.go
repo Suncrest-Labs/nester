@@ -226,6 +226,7 @@ func TestStellarSecondaryRPCURL_Validation(t *testing.T) {
 		t.Setenv("STELLAR_RPC_URL", "https://rpc-primary.example.com")
 		t.Setenv("STELLAR_RPC_SECONDARY_URL", "https://rpc-secondary.example.com")
 		t.Setenv("STELLAR_HORIZON_URL", "https://horizon.example.com")
+		t.Setenv("STELLAR_MAINNET_VAULT_TVL_CAP", "10000")
 		t.Setenv("YIELD_REGISTRY_CONTRACT", "CAAAA")
 		t.Setenv("STELLAR_ALLOCATION_STRATEGY_ADDRESS", "CBBBB")
 		chdir(t, t.TempDir())

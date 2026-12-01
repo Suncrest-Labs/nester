@@ -81,6 +81,10 @@ echo "TVL cap:     $TVL_CAP_STROOPS"
 [ -z "$DRY_RUN" ] || echo "DRY RUN: nothing will be sent to the network."
 
 if [ -z "$DRY_RUN" ]; then
+  # The deployed commit must be the exact commit the audit report covers.
+  MAINNET_AUDITED_COMMIT_SHA="${MAINNET_AUDITED_COMMIT_SHA:-}"
+  [ -n "$MAINNET_AUDITED_COMMIT_SHA" ] || die "MAINNET_AUDITED_COMMIT_SHA is required (the commit named in the audit report)."
+  [ "$(git rev-parse HEAD)" = "$MAINNET_AUDITED_COMMIT_SHA" ] || die "HEAD does not match MAINNET_AUDITED_COMMIT_SHA; check out the audited commit."
   read -r -p "Type DEPLOY MAINNET to continue: " ok
   [ "$ok" = "DEPLOY MAINNET" ] || die "Aborted."
   cd "$(dirname "$0")/.."
@@ -132,8 +136,8 @@ ALLOCATION_STRATEGY_ID=$(deploy_contract "AllocationStrategy" "$WASM_DIR/allocat
 NESTER_ID=$(deploy_contract "Nester" "$WASM_DIR/nester_contract_opt.wasm")
 
 echo "Initializing"
-invoke "$VAULT_TOKEN_USDC_ID" initialize --vault "$VAULT_USDC_ID" --name "Nester USDC Vault Token" --symbol "nUSDC" --decimals 7
-invoke "$VAULT_TOKEN_XLM_ID" initialize --vault "$VAULT_XLM_ID" --name "Nester XLM Vault Token" --symbol "nXLM" --decimals 7
+invoke "$VAULT_TOKEN_USDC_ID" initialize --admin "$ADMIN_ADDRESS" --vault "$VAULT_USDC_ID" --name "Nester USDC Vault Token" --symbol "nUSDC" --decimals 7
+invoke "$VAULT_TOKEN_XLM_ID" initialize --admin "$ADMIN_ADDRESS" --vault "$VAULT_XLM_ID" --name "Nester XLM Vault Token" --symbol "nXLM" --decimals 7
 invoke "$TREASURY_ID" initialize --admin "$DEPLOYER" --vault "$VAULT_USDC_ID"
 invoke "$VAULT_USDC_ID" initialize --admin "$DEPLOYER" --token_address "$USDC_CONTRACT" --vault_token_address "$VAULT_TOKEN_USDC_ID" --treasury "$TREASURY_ID"
 invoke "$VAULT_XLM_ID" initialize --admin "$DEPLOYER" --token_address "$XLM_CONTRACT" --vault_token_address "$VAULT_TOKEN_XLM_ID" --treasury "$TREASURY_ID"

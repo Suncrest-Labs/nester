@@ -310,8 +310,8 @@ type LaunchCapsConfig struct {
 }
 
 func (l LaunchCapsConfig) PerUserDepositCap() string { return l.perUserDepositCap }
-func (l LaunchCapsConfig) GlobalTVLCap() string       { return l.globalTVLCap }
-func (l LaunchCapsConfig) WarnThresholdsPct() []int   { return l.warnThresholdsPct }
+func (l LaunchCapsConfig) GlobalTVLCap() string      { return l.globalTVLCap }
+func (l LaunchCapsConfig) WarnThresholdsPct() []int  { return l.warnThresholdsPct }
 
 // validateWarnThresholdsPct enforces LAUNCH_CAP_WARN_THRESHOLDS_PCT's
 // contract: every threshold must be a percentage in (0, 100], and the list
@@ -1123,11 +1123,11 @@ type CanaryConfig struct {
 	latencyThreshold time.Duration
 }
 
-func (c Config) Canary() CanaryConfig                { return c.canary }
-func (n CanaryConfig) Enabled() bool                 { return n.enabled }
-func (n CanaryConfig) Interval() time.Duration       { return n.interval }
-func (n CanaryConfig) VaultID() uuid.UUID            { return n.vaultID }
-func (n CanaryConfig) Amount() string                { return n.amount }
+func (c Config) Canary() CanaryConfig                  { return c.canary }
+func (n CanaryConfig) Enabled() bool                   { return n.enabled }
+func (n CanaryConfig) Interval() time.Duration         { return n.interval }
+func (n CanaryConfig) VaultID() uuid.UUID              { return n.vaultID }
+func (n CanaryConfig) Amount() string                  { return n.amount }
 func (n CanaryConfig) LatencyThreshold() time.Duration { return n.latencyThreshold }
 
 // RebalancerConfig governs the automated vault rebalance-decision loop

@@ -61,7 +61,8 @@ describe("transaction builders", () => {
       buildDepositTransaction({
         walletAddress: `G${"A".repeat(55)}`,
         contractId: `C${"A".repeat(55)}`,
-        amount: 1,
+        amount: "1",
+        minSharesOut: BigInt(0),
       })
     ).rejects.toThrow(NetworkNotAvailableError);
 
