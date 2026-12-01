@@ -2352,10 +2352,21 @@ func newChainBreakers(cfg *config.Config, m *metrics.Metrics, logger *slog.Logge
 			return nil, err
 		}
 
-		if err := m.RegisterRPCBudgets(map[metrics.Upstream]metrics.RPCBudgetReader{
+		registeredBudgets := map[metrics.Upstream]metrics.RPCBudgetReader{
 			metrics.UpstreamSorobanRPC: sorobanBudget,
 			metrics.UpstreamHorizon:    horizonBudget,
-		}); err != nil {
+		}
+		// The secondary is a different provider with its own rate limit, so it
+		// gets its own bucket rather than sharing the primary's.
+		if secondaryURL := cfg.Stellar().SecondaryRPCURL(); secondaryURL != "" {
+			secondaryBudget := rpcbudget.New(string(metrics.UpstreamSorobanRPCSecondary), cfg.RPCBudget().SorobanRPCPolicy())
+			if err := budgetRouter.Register(secondaryURL, secondaryBudget); err != nil {
+				return nil, err
+			}
+			registeredBudgets[metrics.UpstreamSorobanRPCSecondary] = secondaryBudget
+		}
+
+		if err := m.RegisterRPCBudgets(registeredBudgets); err != nil {
 			logger.Error("failed to register rpc budget collector", "error", err)
 		}
 
