@@ -207,7 +207,8 @@ impl VaultTokenContract {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
         let assets_to_reduce = if total_supply > 0 && total_assets > 0 {
-            amount * total_assets / total_supply
+            checked_mul_div(amount, total_assets, total_supply)
+                .unwrap_or_else(|e| panic_with_error!(&env, e))
         } else {
             0
         };
@@ -224,7 +225,8 @@ impl VaultTokenContract {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
         let assets_to_reduce = if total_supply > 0 && total_assets > 0 {
-            amount * total_assets / total_supply
+            checked_mul_div(amount, total_assets, total_supply)
+                .unwrap_or_else(|e| panic_with_error!(&env, e))
         } else {
             0
         };
@@ -277,20 +279,23 @@ impl VaultTokenContract {
     /// Preview: underlying that `shares` would redeem for **right now**.
     /// Does not change state.
     pub fn amount_for_shares(env: Env, shares: i128) -> i128 {
-        amount_for_shares_math(shares, get_total_supply(&env), get_total_assets(&env))
+        try_amount_for_shares_math(shares, get_total_supply(&env), get_total_assets(&env))
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     /// Price per share. Uses 10,000,000 as the 1.0 unit denominator since decimals is 7.
     pub fn share_price(env: Env) -> i128 {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        amount_for_shares_math(10_000_000, total_supply, total_assets)
+        try_amount_for_shares_math(10_000_000, total_supply, total_assets)
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     /// Calculates underlying asset value corresponding to the user's current token balance.
     pub fn underlying_balance(env: Env, user: Address) -> i128 {
         let balance = get_balance(&env, &user);
-        amount_for_shares_math(balance, get_total_supply(&env), get_total_assets(&env))
+        try_amount_for_shares_math(balance, get_total_supply(&env), get_total_assets(&env))
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     // -----------------------------------------------------------------------
@@ -334,7 +339,8 @@ impl VaultTokenContract {
         require_vault(&env);
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        let amount = amount_for_shares_math(shares, total_supply, total_assets);
+        let amount = try_amount_for_shares_math(shares, total_supply, total_assets)
+            .unwrap_or_else(|e| panic_with_error!(&env, e));
         spend_balance(&env, &from, shares);
         set_total_supply(&env, total_supply - shares);
         set_total_assets(&env, total_assets - amount);
@@ -519,7 +525,7 @@ pub fn try_shares_for_deposit_math(
     } else if total_assets == 0 {
         Err(ContractError::InvalidOperation)
     } else {
-        Ok(amount * total_supply / total_assets)
+        checked_mul_div(amount, total_supply, total_assets)
     }
 }
 
@@ -533,11 +539,29 @@ pub fn shares_for_deposit_math(amount: i128, total_supply: i128, total_assets: i
 ///
 /// `floor(shares * total_assets / total_supply)`.
 pub fn amount_for_shares_math(shares: i128, total_supply: i128, total_assets: i128) -> i128 {
+    try_amount_for_shares_math(shares, total_supply, total_assets)
+        .expect("share conversion overflowed")
+}
+
+/// Fallible [`amount_for_shares_math`]: `ArithmeticOverflow` instead of a
+/// host trap when `shares * total_assets` exceeds i128 (#1478).
+pub fn try_amount_for_shares_math(
+    shares: i128,
+    total_supply: i128,
+    total_assets: i128,
+) -> Result<i128, ContractError> {
     if total_supply == 0 {
-        shares
+        Ok(shares)
     } else {
-        shares * total_assets / total_supply
+        checked_mul_div(shares, total_assets, total_supply)
     }
+}
+
+/// `floor(a * b / c)` with a typed error on overflow or division by zero.
+fn checked_mul_div(a: i128, b: i128, c: i128) -> Result<i128, ContractError> {
+    a.checked_mul(b)
+        .and_then(|product| product.checked_div(c))
+        .ok_or(ContractError::ArithmeticOverflow)
 }
 
 // ---------------------------------------------------------------------------

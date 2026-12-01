@@ -1185,3 +1185,21 @@ mod upgrade {
         assert!(client.get_pending_upgrade().is_some());
     }
 }
+
+// Issue #1478: conversion overflow is a typed error, not a host trap.
+#[test]
+fn conversion_overflow_returns_arithmetic_overflow() {
+    use nester_common::ContractError;
+    assert_eq!(
+        crate::try_shares_for_deposit_math(i128::MAX, 2, 1),
+        Err(ContractError::ArithmeticOverflow)
+    );
+    assert_eq!(
+        crate::try_amount_for_shares_math(i128::MAX, 1, 2),
+        Err(ContractError::ArithmeticOverflow)
+    );
+    assert_eq!(
+        crate::try_amount_for_shares_math(500, 10_000, 20_000),
+        Ok(1_000)
+    );
+}
