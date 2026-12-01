@@ -25,7 +25,7 @@ development backup target as a production backup.
    files.
 3. **Execute Restore Script:**
    ```bash
-   scripts/db-restore.sh ./scratch/nester_20260925T120000Z.dump "$SCRATCH_DATABASE_DSN"
+   scripts/db-restore.sh ./scratch/nester_20260925T120000Z.dump "${SCRATCH_DATABASE_DSN:?set SCRATCH_DATABASE_DSN to the scratch database}"
    ```
    `SCRATCH_DATABASE_DSN` must point to a disposable, isolated database, never
    production. Do not place passwords or decryption keys in the runbook,
