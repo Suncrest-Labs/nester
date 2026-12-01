@@ -823,7 +823,7 @@ export async function submitTransaction(
       if (pending) {
         throw new AmbiguousTransactionError(
           pending.txHash,
-          `${network.explorerUrl}/transactions/${pending.txHash}`
+          `${network.explorerUrl}/tx/${pending.txHash}`
         );
       }
     }
