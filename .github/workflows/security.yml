@@ -98,11 +98,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: ./.github/actions/setup
+        with:
+          go: "true"
+
       - name: Install gitleaks
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.27.2/gitleaks_8.27.2_linux_x64.tar.gz \
-            | tar -xz gitleaks
-          sudo mv gitleaks /usr/local/bin/gitleaks
+          . "$GITHUB_WORKSPACE/.github/security-scanner-versions.env"
+          go install github.com/zricethezav/gitleaks/v8@"${GITLEAKS_VERSION}"
+          gitleaks version
 
       # Scans full history. .gitleaksignore (read from the source root) and the
       # allowlist in .gitleaks.toml carry the reviewed false positives.
