@@ -2013,6 +2013,31 @@ func run() error {
 	// the shared leader gate so one instance sweeps, and stops the moment
 	// shutdown begins. RECONCILE_DRY_RUN rehearses a pass against production
 	// data without writing or alerting anything.
+	// Chain-vs-chain check (#1547): total_assets must equal the vault's USDC
+	// balance plus deployed adapter positions. Needs the USDC issuer to
+	// derive the SAC address; without it the check is skipped, not faked.
+	var compositionComparators []reconciliation.Comparator
+	if issuer := cfg.Stellar().USDCIssuer(); issuer != "" {
+		usdcSAC, sacErr := stellarpkg.USDCContractAddress(issuer, cfg.Stellar().NetworkPassphrase())
+		if sacErr != nil {
+			return fmt.Errorf("vault asset composition: %w", sacErr)
+		}
+		compositionComparators = append(compositionComparators, reconciliation.VaultAssetCompositionComparator{
+			Vaults:        vaultRepository,
+			Chain:         stellarpkg.StroopsBalanceReader{Reader: contractReader},
+			USDCReader:    stellarpkg.USDCBalanceReader{Reader: contractReader, USDCContractAddress: usdcSAC},
+			AdapterReader: stellarpkg.AdapterPositionReader{Reader: contractReader},
+			Classifier: reconciliation.Classifier{
+				DustTolerance:     decimal.RequireFromString("0.5"),
+				WarningThreshold:  decimal.NewFromInt(1),
+				CriticalThreshold: decimal.NewFromInt(10_000_000),
+			},
+			Logger: baseLogger.WithGroup("composition-reconciler"),
+		})
+	} else {
+		baseLogger.Warn("vault asset composition check disabled: USDC issuer not configured")
+	}
+
 	balanceReconciler := reconciliation.NewRunner(
 		reconciliation.RunnerConfig{
 			Enabled:  cfg.Reconciliation().Enabled(),
@@ -2020,7 +2045,7 @@ func run() error {
 			DryRun:   cfg.Reconciliation().DryRun(),
 		},
 		reconciliation.NewPostgresRepository(db),
-		[]reconciliation.Comparator{
+		append([]reconciliation.Comparator{
 			reconciliation.BalanceComparator{
 				Vaults: vaultRepository,
 				Chain:  stellarpkg.StroopsBalanceReader{Reader: contractReader},
@@ -2036,7 +2061,7 @@ func run() error {
 				},
 				Logger: baseLogger.WithGroup("balance-reconciler"),
 			},
-		},
+		}, compositionComparators...),
 		reconciliation.NewLogAlerter(baseLogger.WithGroup("balance-reconciler")),
 		baseLogger.WithGroup("balance-reconciler"),
 	)

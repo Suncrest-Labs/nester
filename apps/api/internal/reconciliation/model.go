@@ -26,6 +26,10 @@ const (
 	TypeStuck    DiscrepancyType = "stuck"
 )
 
+// EntityVaultComposition marks a finding from VaultAssetCompositionComparator:
+// total_assets disagreeing with USDC balance + adapter positions (#1547).
+const EntityVaultComposition = "vault_composition"
+
 type Severity string
 
 const (
@@ -71,7 +75,7 @@ type Run struct {
 	CheckpointKey  string
 	CheckpointFrom string
 	CheckpointTo   string
-	Error           string
+	Error          string
 }
 
 type Finding struct {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"github.com/stellar/go/keypair"
+	"github.com/stellar/go/strkey"
 	"github.com/stellar/go/txnbuild"
 	"github.com/stellar/go/xdr"
 )
@@ -135,6 +136,20 @@ func (u USDCBalanceReader) USDCBalance(ctx context.Context, holderAddress string
 	return u.Reader.USDCBalance(ctx, u.USDCContractAddress, holderAddress)
 }
 
+// USDCContractAddress derives the USDC Stellar Asset Contract address from the
+// classic asset (USDC:issuer) and the network passphrase.
+func USDCContractAddress(issuer, networkPassphrase string) (string, error) {
+	asset, err := xdr.NewCreditAsset("USDC", issuer)
+	if err != nil {
+		return "", fmt.Errorf("usdc asset: %w", err)
+	}
+	id, err := asset.ContractID(networkPassphrase)
+	if err != nil {
+		return "", fmt.Errorf("usdc contract id: %w", err)
+	}
+	return strkey.Encode(strkey.VersionByteContract, id[:])
+}
+
 // AdapterPositionReader adapts ContractReader to read vault adapter positions for reconciliation.
 type AdapterPositionReader struct {
 	Reader *ContractReader
@@ -214,26 +229,11 @@ func (r *ContractReader) AdapterPositions(ctx context.Context, vaultAddress stri
 		for _, entry := range *scMap {
 			if entry.Key.Type == xdr.ScValTypeScvSymbol && string(entry.Key.MustSym()) == "allocated" {
 				if entry.Val.Type == xdr.ScValTypeScvI128 {
-					parts := entry.Val.MustI128()
-					hi := int64(parts.Hi)
-					lo := uint64(parts.Lo)
-					
-					var amount int64
-					if hi == 0 {
-						if lo > math.MaxInt64 {
-							continue // Skip overflow
-						}
-						amount = int64(lo)
-					} else if hi == -1 {
-						if lo < uint64(1<<63) {
-							continue // Skip underflow
-						}
-						amount = int64(lo)
-					} else {
-						continue // Skip out-of-range
+					amount, ok := i128PartsToDecimal(entry.Val.MustI128())
+					if !ok {
+						continue
 					}
-					
-					positions[sourceID] = decimal.NewFromInt(amount)
+					positions[sourceID] = amount
 				}
 			}
 		}
@@ -257,7 +257,7 @@ func addressToScAddress(address string) (xdr.ScVal, error) {
 		AccountId: &accountID,
 	}
 	return xdr.ScVal{
-		Type: xdr.ScValTypeScvAddress,
+		Type:    xdr.ScValTypeScvAddress,
 		Address: &scAddr,
 	}, nil
 }

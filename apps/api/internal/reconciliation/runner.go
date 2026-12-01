@@ -297,8 +297,14 @@ func (m *meteredRepository) AddFinding(ctx context.Context, finding Finding) (Fi
 		return stored, err
 	}
 	// DiscrepancyType and metrics.DivergenceKind are deliberately the same
-	// closed vocabulary (see metrics/slo.go), so the conversion is a cast.
-	m.runner.metrics.RecordReconcileDivergence(metrics.DivergenceKind(stored.Type))
+	// closed vocabulary (see metrics/slo.go), so the conversion is a cast —
+	// except a composition mismatch, which is stored as a plain mismatch (the
+	// findings table's type CHECK) but pages on its own metric kind.
+	kind := metrics.DivergenceKind(stored.Type)
+	if stored.Type == TypeMismatch && stored.EntityType == EntityVaultComposition {
+		kind = metrics.DivergenceCompositionMismatch
+	}
+	m.runner.metrics.RecordReconcileDivergence(kind)
 	return stored, nil
 }
 

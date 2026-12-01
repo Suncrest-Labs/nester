@@ -179,13 +179,13 @@ func (c BalanceComparator) Reconcile(ctx context.Context, scope Scope) (Comparis
 //   - An exploit has drained funds without updating total_assets
 //   - An adapter is reporting incorrect positions
 type VaultAssetCompositionComparator struct {
-	Vaults           VaultLister
-	Chain            VaultBalanceReader
-	USDCReader       USDCBalanceReader
-	AdapterReader    VaultAdapterPositionReader
-	Classifier       Classifier
-	Clock            func() time.Time
-	Logger           *slog.Logger
+	Vaults        VaultLister
+	Chain         VaultBalanceReader
+	USDCReader    USDCBalanceReader
+	AdapterReader VaultAdapterPositionReader
+	Classifier    Classifier
+	Clock         func() time.Time
+	Logger        *slog.Logger
 	// DivergenceThresholdBPS is the maximum acceptable difference between
 	// total_assets and (USDC + adapters), in basis points (1 bp = 0.01%).
 	// A vault reporting 1000 USDC with a 10bp threshold can diverge by up to
@@ -316,7 +316,7 @@ func (c VaultAssetCompositionComparator) Reconcile(ctx context.Context, scope Sc
 				findings = append(findings, classifier.Classify(FindingInput{
 					Level:         LevelBalance,
 					Type:          TypeMismatch,
-					EntityType:    "vault_composition",
+					EntityType:    EntityVaultComposition,
 					EntityID:      v.ID.String(),
 					RecordedValue: &reported, // total_assets (what vault reports)
 					OnChainValue:  &actual,   // USDC + adapters (what it actually holds)
@@ -376,7 +376,7 @@ type TransactionComparator struct {
 	Transactions PendingTransactionLister
 	Chain        TransactionStatusReader
 	Classifier   Classifier
-	PendingAfter  time.Duration
+	PendingAfter time.Duration
 	Clock        func() time.Time
 }
 

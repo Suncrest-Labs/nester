@@ -1,6 +1,6 @@
 # Runbook — Mainnet API Availability
 
-**Alerts:** `APIAvailabilityMainnetFastBurn` (page), `APIAvailabilityMainnetSlowBurn` (ticket)
+**Alerts:** `APIAvailabilityFastBurn` (page), `APIAvailabilitySlowBurn` (ticket)
 **Dashboard:** [SLO — API Availability (Mainnet)](/d/nester-slo-api/api-availability?var-environment=mainnet)
 **Issue:** nester#1421
 
@@ -12,8 +12,8 @@
 
 | Alert | Meaning |
 |---|---|
-| `APIAvailabilityMainnetFastBurn` | Mainnet is burning error budget at 13.4×. Full 28-day budget exhausted in ~50 hours. **Page immediately.** |
-| `APIAvailabilityMainnetSlowBurn` | Sustained elevated 5xx ratio. Budget exhausted in ~5 days. **Ticket: fix in business hours.** |
+| `APIAvailabilityFastBurn` | Mainnet is burning error budget at 13.4×. Full 28-day budget exhausted in ~50 hours. **Page immediately.** |
+| `APIAvailabilitySlowBurn` | Sustained elevated 5xx ratio. Budget exhausted in ~5 days. **Ticket: fix in business hours.** |
 
 The 99.9% target permits 40 minutes of unavailability per 28 days. These alerts fire when the observed error rate will exhaust that budget faster than the SLO permits.
 
