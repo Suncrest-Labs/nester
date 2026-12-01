@@ -19,4 +19,11 @@ ignore = [
     #   compiled): `cargo tree -i time --target all -e all` prints nothing.
     # Review date: 2027-01-15, or when the rustc pin moves past 1.85.
     "RUSTSEC-2026-0009",
+
+    # RUSTSEC-2026-0620: curve25519-dalek 4.x AVX-512 arithmetic bug.
+    # - The affected 4.0-4.1.3 backend requires nightly on x86_64; stable Rust
+    #   avoids that backend, and wasm32 cannot run AVX-512.
+    # - The contracts workspace pins Rust 1.82 stable and builds for wasm32.
+    # Review date: 2027-01-15. Owner: contracts team.
+    "RUSTSEC-2026-0620",
 ]
