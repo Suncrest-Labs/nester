@@ -1,0 +1,4 @@
+# This affects curve25519-dalek 4.x only with the nightly AVX-512 backend.
+# The contracts workspace pins Rust 1.82 stable and builds for wasm32.
+[advisories]
+ignore = ["RUSTSEC-2026-0620"]
