@@ -3894,6 +3894,7 @@ fn vault_deposit_cost_with_depositors(depositors: u32) -> (u64, u64) {
     let vault = VaultContractClient::new(&setup_env, &vault_id);
     vault.initialize(&admin, &token_id, &vault_token_id, &treasury);
     VaultTokenContractClient::new(&setup_env, &vault_token_id).initialize(
+        &admin,
         &vault_id,
         &String::from_str(&setup_env, "Nester USDC Vault"),
         &String::from_str(&setup_env, "nUSDC"),
