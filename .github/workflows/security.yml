@@ -208,7 +208,9 @@ jobs:
       - name: Run cargo-audit
         if: matrix.tool == 'cargo-audit'
         working-directory: packages/contracts
-        run: cargo audit
+        # Match architecture-scoped advisories against the contract artifact
+        # target, not the CI runner architecture.
+        run: cargo audit --target-arch wasm32
 
   sast:
     name: SAST (${{ matrix.tool }})
@@ -339,16 +341,12 @@ jobs:
 
       - name: Install syft (pinned release, checksum-verified)
         run: |
-          SYFT_VERSION=1.50.0
-          ASSET="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
-          curl -sSfL -o "/tmp/${ASSET}" \
-            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${ASSET}"
-          curl -sSfL -o "/tmp/syft_${SYFT_VERSION}_checksums.txt" \
-            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_checksums.txt"
-          cd /tmp
-          grep "  ${ASSET}$" "syft_${SYFT_VERSION}_checksums.txt" | sha256sum -c -
-          tar -xzf "${ASSET}"
-          sudo mv /tmp/syft /usr/local/bin/syft
+          . "$GITHUB_WORKSPACE/.github/security-scanner-versions.env"
+          # Go verifies module content with sum.golang.org for this pinned version.
+          export GOSUMDB=sum.golang.org
+          export GOTOOLCHAIN=auto
+          go install "github.com/anchore/syft/cmd/syft@${SYFT_VERSION}"
+          syft version
 
       - name: Generate Go API SBOM
         if: needs.changes.outputs.api == 'true'

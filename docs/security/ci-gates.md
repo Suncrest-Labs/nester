@@ -10,7 +10,7 @@ Each tool runs exactly once per change.
 | --------------------- | ----------------------------------- | ----------------------------------------- | --------------------------------- |
 | Go                    | `govulncheck`                       | 0 unknown CVEs (accepted list maintained) | `security.yml` / `deps`           |
 | Go                    | `gosec`                             | medium severity                           | `security.yml` / `sast`           |
-| Rust                  | `cargo-audit`                       | any CVE                                   | `security.yml` / `deps`           |
+| Rust                  | `cargo-audit`                       | any CVE affecting `wasm32` contracts      | `security.yml` / `deps`           |
 | JavaScript/TypeScript | `pnpm audit`                        | critical only                             | `security.yml` / `deps`           |
 | JavaScript/TypeScript | `eslint` + `eslint-plugin-security` | all violations                            | `ci.yml` / `dapp`                 |
 | All                   | `gitleaks`                          | any secret detection                      | `security.yml` / `secrets`        |
@@ -97,13 +97,18 @@ const testAPIKey = "sk-test-12345" // #nosec G101 -- test fixture, never used in
 
 ### cargo-audit
 
-**Threshold:** Any CVE blocks the build. No exceptions.
+**Threshold:** Any CVE affecting the deployed `wasm32` contract target blocks the build.
+
+The audit uses `--target-arch wasm32` because contracts are deployed as Wasm
+artifacts. Architecture-scoped advisories are evaluated against that target
+rather than the CI runner; unscoped and Wasm-applicable advisories still block
+the build.
 
 **How it works:**
 
 ```bash
 cd packages/contracts
-cargo audit
+cargo audit --target-arch wasm32
 ```
 
 ## JavaScript/TypeScript (apps/dapp/frontend, apps/website)
