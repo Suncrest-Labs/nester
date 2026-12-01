@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
-import { getExplorerTxUrl } from "@/utils/explorer";
 import { refreshSubmittedTransactions } from "@/lib/stellar/transaction";
 import {
   getSubmittedTransactions,
@@ -31,27 +30,55 @@ export default function SubmittedTransactionHistory({
   walletAddress: string;
 }) {
   const { currentNetwork } = useNetwork();
-  const [transactions, setTransactions] = useState<SubmittedTransaction[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshingRef = useRef(false);
+  const scope = useMemo(
+    () => ({ key: `${walletAddress}:${currentNetwork.id}` }),
+    [walletAddress, currentNetwork.id]
+  );
+  const currentScopeRef = useRef(scope);
+  useLayoutEffect(() => {
+    currentScopeRef.current = scope;
+  }, [scope]);
+  const [transactionState, setTransactionState] = useState<{
+    scope: object;
+    transactions: SubmittedTransaction[];
+  } | null>(null);
+  const [errorState, setErrorState] = useState<{
+    scope: object;
+    error: string;
+  } | null>(null);
+  const [refreshingScope, setRefreshingScope] = useState<object | null>(null);
+  const refreshingRef = useRef(new Set<object>());
 
   const refresh = useCallback(async () => {
-    if (refreshingRef.current) return;
-    refreshingRef.current = true;
-    setRefreshing(true);
-    setError(null);
+    if (refreshingRef.current.has(scope)) return;
+    refreshingRef.current.add(scope);
+    setRefreshingScope(scope);
+    if (currentScopeRef.current === scope) {
+      setErrorState(null);
+    }
     try {
       const latest = await refreshSubmittedTransactions(walletAddress, currentNetwork.id);
-      setTransactions(latest);
+      if (currentScopeRef.current === scope) {
+        setTransactionState({ scope, transactions: latest });
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to refresh transaction statuses.");
-      setTransactions(getSubmittedTransactions(walletAddress, currentNetwork.id));
+      if (currentScopeRef.current === scope) {
+        setErrorState({
+          scope,
+          error: reason instanceof Error ? reason.message : "Unable to refresh transaction statuses.",
+        });
+        setTransactionState({
+          scope,
+          transactions: getSubmittedTransactions(walletAddress, currentNetwork.id),
+        });
+      }
     } finally {
-      refreshingRef.current = false;
-      setRefreshing(false);
+      refreshingRef.current.delete(scope);
+      if (currentScopeRef.current === scope) {
+        setRefreshingScope(null);
+      }
     }
-  }, [walletAddress, currentNetwork.id]);
+  }, [walletAddress, currentNetwork.id, scope]);
 
   useEffect(() => {
     const initialRefresh = window.setTimeout(() => void refresh(), 0);
@@ -61,6 +88,11 @@ export default function SubmittedTransactionHistory({
       window.clearInterval(interval);
     };
   }, [refresh]);
+
+  const transactions =
+    transactionState?.scope === scope ? transactionState.transactions : [];
+  const error = errorState?.scope === scope ? errorState.error : null;
+  const refreshing = refreshingScope === scope;
 
   return (
     <section
@@ -101,7 +133,7 @@ export default function SubmittedTransactionHistory({
       ) : (
         <ul className="divide-y divide-black/5 dark:divide-white/5">
           {transactions.map((transaction) => {
-            const explorerUrl = getExplorerTxUrl(transaction.txHash);
+            const explorerUrl = `${currentNetwork.explorerUrl}/transactions/${transaction.txHash}`;
             return (
               <li
                 key={transaction.txHash}

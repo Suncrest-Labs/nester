@@ -40,6 +40,7 @@ import {
   AmbiguousTransactionError,
   TransactionFailedError,
   TransactionExpiredError,
+  TransactionAlreadyResolvedError,
   WalletNetworkMismatchError,
   refreshSubmittedTransactions,
   signTransaction,
@@ -197,10 +198,14 @@ describe("submitTransaction txTooLate", () => {
   it("archives NOT_FOUND only after time bounds expire", async () => {
     const record = recordSubmittedTransaction("GTEST", "testnet", {
       txHash: "e".repeat(64),
-      minTime: 0,
-      maxTime: 1,
+      minTime: 10,
+      maxTime: 20,
     });
-    getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: 21,
+      oldestLedgerCloseTime: 10,
+    });
 
     await refreshSubmittedTransactions("GTEST", "testnet");
 
@@ -208,6 +213,100 @@ describe("submitTransaction txTooLate", () => {
       txHash: record.txHash,
       status: "archived",
     });
+  });
+
+  it("keeps NOT_FOUND unresolved when RPC retention does not cover its time bounds", async () => {
+    recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "d".repeat(64),
+      minTime: 10,
+      maxTime: 20,
+    });
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: 21,
+      oldestLedgerCloseTime: 11,
+    });
+
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("pending");
+  });
+
+  it("does not expire an unbounded or legacy zero-maxTime submission", async () => {
+    const record = recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "c".repeat(64),
+      minTime: 10,
+      maxTime: 0,
+    });
+    window.localStorage.setItem(
+      "nester_submitted_transactions_v1:testnet:GTEST",
+      JSON.stringify([{ ...record, maxTime: 0 }])
+    );
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: 100,
+      oldestLedgerCloseTime: 0,
+    });
+
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0]).toMatchObject({
+      txHash: record.txHash,
+      status: "pending",
+      maxTime: 0,
+    });
+  });
+
+  it("serializes concurrent admissions for the same wallet and network", async () => {
+    let notifySendStarted!: () => void;
+    let finishSend!: (result: unknown) => void;
+    const sendStarted = new Promise<void>((resolve) => {
+      notifySendStarted = resolve;
+    });
+    sendTransaction.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSend = resolve;
+          notifySendStarted();
+        })
+    );
+    getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
+
+    const firstSubmission = submitTransaction("signed");
+    await sendStarted;
+    await expect(submitTransaction("signed")).rejects.toBeInstanceOf(
+      AmbiguousTransactionError
+    );
+    expect(sendTransaction).toHaveBeenCalledTimes(1);
+
+    finishSend({
+      status: "ERROR",
+      errorResult: {
+        result: () => ({ switch: () => ({ name: "txFailed" }) }),
+        toXDR: () => "raw",
+      },
+    });
+    await expect(firstSubmission).rejects.toBeInstanceOf(TransactionFailedError);
+  });
+
+  it("keeps a previously resolved hash instead of resubmitting it", async () => {
+    recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "f".repeat(64),
+      minTime: 0,
+      maxTime: 1,
+    });
+    const records = getSubmittedTransactions("GTEST", "testnet");
+    records[0].status = "confirmed";
+    window.localStorage.setItem(
+      "nester_submitted_transactions_v1:testnet:GTEST",
+      JSON.stringify(records)
+    );
+
+    await expect(submitTransaction("signed")).rejects.toBeInstanceOf(
+      TransactionAlreadyResolvedError
+    );
+    expect(sendTransaction).not.toHaveBeenCalled();
+    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("confirmed");
   });
 
   it("blocks another submission while the previous hash remains ambiguous", async () => {

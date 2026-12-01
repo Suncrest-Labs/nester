@@ -48,17 +48,18 @@ export function recordSubmittedTransaction(
   transaction: Omit<SubmittedTransaction, "status" | "submittedAt">
 ): SubmittedTransaction {
   if (!walletAddress) throw new Error("Cannot record a transaction without a wallet address.");
+  const existing = getSubmittedTransactions(walletAddress, networkId).find(
+    (record) => record.txHash === transaction.txHash
+  );
+  if (existing) return existing;
+
   const record: SubmittedTransaction = {
     ...transaction,
+    maxTime: transaction.maxTime === 0 ? null : transaction.maxTime,
     status: "pending",
     submittedAt: Date.now(),
   };
-  const records = [
-    record,
-    ...getSubmittedTransactions(walletAddress, networkId).filter(
-      (existing) => existing.txHash !== record.txHash
-    ),
-  ];
+  const records = [record, ...getSubmittedTransactions(walletAddress, networkId)];
   if (records.length > MAX_STORED_TRANSACTIONS) {
     let oldestResolved: SubmittedTransaction | null = null;
     for (const existing of records.slice(1).reverse()) {
@@ -91,7 +92,10 @@ export function updateSubmittedTransactionStatus(
   const current = records.find((record) => record.txHash === txHash);
   if (!current) return null;
   if (current.status !== "pending") return current;
-  if (status === "archived" && (current.maxTime === null || now / 1000 <= current.maxTime)) {
+  if (
+    status === "archived" &&
+    (current.maxTime === null || current.maxTime === 0 || now / 1000 <= current.maxTime)
+  ) {
     return current;
   }
 
@@ -106,5 +110,10 @@ export function hasAmbiguousTransaction(records: SubmittedTransaction[]): boolea
 }
 
 export function isTransactionRetryable(record: SubmittedTransaction, now = Date.now()): boolean {
-  return record.status === "archived" && record.maxTime !== null && now / 1000 > record.maxTime;
+  return (
+    record.status === "archived" &&
+    record.maxTime !== null &&
+    record.maxTime !== 0 &&
+    now / 1000 > record.maxTime
+  );
 }

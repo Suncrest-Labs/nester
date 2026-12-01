@@ -19,10 +19,55 @@ describe("submitted transaction history", () => {
       minTime: 10,
       maxTime: 20,
     });
-
     expect(getSubmittedTransactions("GONE", "testnet")[0].status).toBe("pending");
     expect(getSubmittedTransactions("GOTHER", "testnet")).toEqual([]);
     expect(getSubmittedTransactions("GONE", "mainnet")).toEqual([]);
+  });
+
+  it("normalizes an unbounded maxTime and preserves an existing terminal record", () => {
+    const first = recordSubmittedTransaction("GONE", "testnet", {
+      txHash: "0".repeat(64),
+      minTime: 10,
+      maxTime: 0,
+    });
+    expect(first.maxTime).toBeNull();
+    updateSubmittedTransactionStatus("GONE", "testnet", first.txHash, "confirmed");
+
+    const duplicate = recordSubmittedTransaction("GONE", "testnet", {
+      txHash: first.txHash,
+      minTime: 20,
+      maxTime: 30,
+    });
+
+    expect(duplicate).toMatchObject({
+      status: "confirmed",
+      submittedAt: first.submittedAt,
+      minTime: 10,
+      maxTime: null,
+    });
+    expect(getSubmittedTransactions("GONE", "testnet")).toHaveLength(1);
+  });
+
+  it("does not archive or mark legacy zero-maxTime records retryable", () => {
+    const { txHash } = recordSubmittedTransaction("GONE", "testnet", {
+      txHash: "1".repeat(64),
+      minTime: 0,
+      maxTime: 10,
+    });
+    window.localStorage.setItem(
+      "nester_submitted_transactions_v1:testnet:GONE",
+      JSON.stringify([{ ...getSubmittedTransactions("GONE", "testnet")[0], maxTime: 0 }])
+    );
+
+    expect(
+      updateSubmittedTransactionStatus("GONE", "testnet", txHash, "archived", 100_000)
+    ).toMatchObject({ status: "pending" });
+    expect(
+      isTransactionRetryable(
+        { ...getSubmittedTransactions("GONE", "testnet")[0], status: "archived", maxTime: 0 },
+        100_000
+      )
+    ).toBe(false);
   });
 
   it.each(["confirmed", "failed"] as const)(

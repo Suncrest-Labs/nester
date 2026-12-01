@@ -198,6 +198,13 @@ export class AmbiguousTransactionError extends Error {
   }
 }
 
+export class TransactionAlreadyResolvedError extends Error {
+  constructor(public readonly txHash: string, public readonly status: string) {
+    super(`Transaction ${txHash} is already ${status}. Create a new transaction before retrying.`);
+    this.name = "TransactionAlreadyResolvedError";
+  }
+}
+
 // ── Soroban RPC client ────────────────────────────────────────────────────────
 
 function getServer(rpcUrl: string): SorobanRpc.Server {
@@ -559,6 +566,32 @@ export async function signTransaction(txXdr: string): Promise<string> {
 
 const POLL_INTERVAL_MS = 2_000;
 const MAX_POLL_ATTEMPTS = 15; // 30 seconds total
+const submissionLocks = new Map<string, Promise<void>>();
+
+async function withSubmissionAdmissionLock<T>(
+  walletAddress: string,
+  networkId: NetworkId,
+  callback: () => Promise<T>
+): Promise<T> {
+  const lockName = `nester-transaction-admission:${networkId}:${walletAddress}`;
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(lockName, callback);
+  }
+
+  const previous = submissionLocks.get(lockName) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  submissionLocks.set(lockName, current);
+  await previous;
+  try {
+    return await callback();
+  } finally {
+    release();
+    if (submissionLocks.get(lockName) === current) submissionLocks.delete(lockName);
+  }
+}
 
 /**
  * Submit a signed transaction to the Soroban RPC and poll until it is
@@ -577,22 +610,31 @@ export async function submitTransaction(
   const tx = new Transaction(signedXdr, network.networkPassphrase);
   const txHash = tx.hash().toString("hex");
   const walletAddress = tx.source;
-  const unresolved = await refreshPendingSubmissions(walletAddress, network.id, server);
-  if (hasAmbiguousTransaction(unresolved)) {
-    const pending = unresolved.find((record) => record.status === "pending");
-    if (pending) {
-      throw new AmbiguousTransactionError(
-        pending.txHash,
-        `${network.explorerUrl}/transactions/${pending.txHash}`
-      );
+  const existing = await withSubmissionAdmissionLock(walletAddress, network.id, async () => {
+    const unresolved = await refreshPendingSubmissions(walletAddress, network.id, server);
+    if (hasAmbiguousTransaction(unresolved)) {
+      const pending = unresolved.find((record) => record.status === "pending");
+      if (pending) {
+        throw new AmbiguousTransactionError(
+          pending.txHash,
+          `${network.explorerUrl}/transactions/${pending.txHash}`
+        );
+      }
     }
-  }
 
-  recordSubmittedTransaction(walletAddress, network.id, {
-    txHash,
-    minTime: tx.timeBounds ? Number(tx.timeBounds.minTime) : null,
-    maxTime: tx.timeBounds ? Number(tx.timeBounds.maxTime) : null,
+    const alreadyRecorded = getSubmittedTransactions(walletAddress, network.id).find(
+      (record) => record.txHash === txHash
+    );
+    if (alreadyRecorded) return alreadyRecorded;
+
+    recordSubmittedTransaction(walletAddress, network.id, {
+      txHash,
+      minTime: tx.timeBounds ? Number(tx.timeBounds.minTime) : null,
+      maxTime: tx.timeBounds ? Number(tx.timeBounds.maxTime) : null,
+    });
+    return null;
   });
+  if (existing) throw new TransactionAlreadyResolvedError(txHash, existing.status);
 
   const sendResult = await server.sendTransaction(tx);
 
@@ -660,9 +702,21 @@ async function refreshPendingSubmissions(
     } else if (
       result.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND &&
       record.maxTime !== null &&
-      Date.now() / 1000 > record.maxTime
+      record.maxTime !== 0 &&
+      record.minTime !== null &&
+      record.minTime > 0 &&
+      typeof result.latestLedgerCloseTime === "number" &&
+      result.latestLedgerCloseTime > record.maxTime &&
+      typeof result.oldestLedgerCloseTime === "number" &&
+      result.oldestLedgerCloseTime <= record.minTime
     ) {
-      updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "archived");
+      updateSubmittedTransactionStatus(
+        walletAddress,
+        networkId,
+        record.txHash,
+        "archived",
+        result.latestLedgerCloseTime * 1000
+      );
     }
   }
   return getSubmittedTransactions(walletAddress, networkId);
