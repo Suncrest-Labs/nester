@@ -36,7 +36,9 @@ import {
  */
 export const getCurrentNetwork = () => {
   const savedNetwork = readNetworkId();
-  return savedNetwork ? NETWORKS[savedNetwork] : DEFAULT_NETWORK;
+  if (savedNetwork === "mainnet") return NETWORKS.mainnet;
+  if (savedNetwork === "testnet") return NETWORKS.testnet;
+  return DEFAULT_NETWORK;
 };
 
 /**
