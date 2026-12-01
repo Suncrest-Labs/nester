@@ -31,7 +31,7 @@ on:
         description: "quickstart image to run (must contain the protocol version's config settings)"
         required: false
         type: string
-        default: "stellar/quickstart:latest"
+        default: "stellar/quickstart@sha256:d44068b0032099bb3722c95f5ded46b715393a1a977edc56512aea79b44e3f8b" # latest as of 2026-11-20
       mainnet_rpc_url:
         description: "Read-only mainnet Soroban RPC used to fetch the protocol version and settings"
         required: false

@@ -236,9 +236,9 @@ def cmd_report(args: argparse.Namespace) -> int:
     e2e_log = read_optional(Path(args.e2e_log) if args.e2e_log else None)
 
     outcomes = {
-        "Deploy launch manifest": args.deploy_outcome,
-        "Contract integration suite": args.integration_outcome,
-        "Dapp mainnet e2e smoke suite": args.e2e_outcome,
+        "Deploy launch manifest (local network, mainnet limits)": args.deploy_outcome,
+        "Contract integration suite (in-process test host, SDK limits)": args.integration_outcome,
+        "Dapp mainnet e2e smoke suite (mocked RPC/API)": args.e2e_outcome,
     }
     overall = "PASS"
     for outcome in outcomes.values():
@@ -268,6 +268,11 @@ def cmd_report(args: argparse.Namespace) -> int:
         f"Commit: `{args.commit or 'unknown'}`",
         "",
         f"**Overall result: {overall}**",
+        "",
+        "Only the manifest deploy and its verification run against the local",
+        "network with mainnet's protocol settings. The integration suite runs in",
+        "the in-process Soroban test host, and the e2e suite mocks every network",
+        "call, so their results do not reflect mainnet resource limits.",
         "",
         "## Protocol and network",
         "",
