@@ -21,6 +21,8 @@ import { useDepositPreview } from "@/hooks/useDepositPreview";
 import { useSlippage } from "@/hooks/useSlippage";
 import { SlippageControl } from "@/components/slippage-control";
 import { applySlippage } from "@/lib/slippage";
+import { useMoneyPathStatus } from "@/hooks/useMoneyPathStatus";
+import { pauseMessage } from "@/lib/money-path";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { FEE_SCHEDULE_TIERS, FULL_FEE_SCHEDULE_HREF } from "@/lib/fees";
 import { useDepositPreflight } from "@/hooks/useDepositPreflight";
@@ -222,6 +224,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   const { address } = useWallet();
   const { getAvailableBalance, recordPendingDeposit, confirmPendingDeposit, failPendingDeposit, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
+  const { deposit: depositPause } = useMoneyPathStatus();
 
   const [amountInput, setAmountInput] = useState("");
   const [state, setState] = useState<ActionState>("input");
@@ -288,7 +291,8 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   };
 
   const canSubmit =
-    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline && !preflightBlocked;
+    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline && !preflightBlocked &&
+    !depositPause.paused;
 
   const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
   const previewParams = useMemo(() => {
@@ -773,6 +777,15 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               {trustlineError && (
                 <p className="mt-2 text-xs text-destructive">{trustlineError}</p>
               )}
+            </div>
+          )}
+
+          {depositPause.paused && state === "input" && (
+            <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <div className="flex items-start gap-2 text-sm text-amber-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{pauseMessage("deposit", depositPause.reason)}</span>
+              </div>
             </div>
           )}
 

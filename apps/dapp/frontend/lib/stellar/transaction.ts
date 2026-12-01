@@ -10,6 +10,8 @@ import {
 } from "@stellar/stellar-sdk";
 
 import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
+import { describeDepositRejection } from "@/lib/stellar/contract-errors";
+import { assertNetworkMatchesBuild } from "@/lib/stellar/network-guard";
 import { readNetworkId, type NetworkId } from "@/lib/storageKeys";
 import { assertValidContractId, getContractId } from "@/lib/contracts";
 import { depositAmountToStroops } from "@/lib/decimal";
@@ -45,6 +47,17 @@ export const getCurrentNetwork = () => {
  * mobile signers routinely need well over 30s, so keep this generous.
  */
 export const TX_TIMEOUT_SECONDS = 180;
+
+/**
+ * The network to build a transaction for. Throws NetworkNotAvailableError when the
+ * selected network is not the one this build's contract ids belong to, so the
+ * money path never signs for one network against contracts on another.
+ */
+export const getTransactionNetwork = () => {
+  const network = getCurrentNetwork();
+  assertNetworkMatchesBuild(network);
+  return network;
+};
 
 // Contract addresses come from lib/contracts.ts, which validates them and
 // never substitutes "" for a missing value (#1094). These resolve to null when
@@ -263,7 +276,7 @@ export async function previewDeposit(params: DepositQuoteParams): Promise<{
 }> {
   try {
     const { walletAddress, contractId, amount: rawAmount } = params;
-    const network = getCurrentNetwork();
+    const network = getTransactionNetwork();
     const server = getServer(network.rpcUrl);
     const account = await server.getAccount(walletAddress);
 
@@ -523,7 +536,7 @@ export async function buildDepositTransaction(
   params: DepositParams
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, amount: rawAmount, minSharesOut } = params;
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
@@ -551,9 +564,8 @@ export async function buildDepositTransaction(
   const sim = await server.simulateTransaction(tx);
 
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new TransactionFailedError(
-      (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
-    );
+    const rawReason = (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error;
+    throw new TransactionFailedError(describeDepositRejection(rawReason) ?? rawReason);
   }
 
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
@@ -571,7 +583,7 @@ export async function buildWithdrawTransaction(
   params: WithdrawParams
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, shares: rawShares, minAssetsOut: rawMinAssets = 0 } = params;
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
@@ -691,7 +703,7 @@ export async function signTransaction(txXdr: string): Promise<string> {
     throw new WalletDisconnectedError();
   }
 
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   // Confirm the wallet is still connected (#1099). A locked, closed, or
   // switched-account wallet surfaces as getAddress() throwing, so a failure
@@ -797,7 +809,7 @@ async function withSubmissionAdmissionLock<T>(
 export async function submitTransaction(
   signedXdr: string
 ): Promise<TransactionReceipt> {
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
   const server = getServer(network.rpcUrl);
 
   // Re-parse from signed XDR so we have a Transaction object to submit
