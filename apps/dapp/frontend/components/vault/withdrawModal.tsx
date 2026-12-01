@@ -311,10 +311,10 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
           return next;
         }
       );
+      // Re-simulate at submit: a cached preview can predate a fee-tier
+      // boundary or a fee accrual even when the share count is unchanged.
       let effectiveNet = freshQuote.netAmount;
-      if (feePreview?.available && previewedShares === freshQuote.sharesBurned) {
-        effectiveNet = feePreview.netAmountReceived;
-      } else if (vaultDef?.contractAddress) {
+      if (vaultDef?.contractAddress) {
         const freshFeePreview = await previewWithdrawalFee({
           walletAddress: address,
           contractId: vaultDef.contractAddress,

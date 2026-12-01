@@ -12,7 +12,8 @@ export interface FeeScheduleTierSummary {
 }
 
 /**
- * Default tenure-tiered exit fee schedule summary displayed before deposit.
+ * Default tenure-tiered exit fee schedule, shown only until the vault's own
+ * tiers (get_fee_tiers) have loaded or when they cannot be read.
  */
 export const FEE_SCHEDULE_TIERS: FeeScheduleTierSummary[] = [
   { id: "tier-1", label: "Tier 1", tenureRange: "0–89 days", exitFeeRate: "2.00% → 1.00%" },
@@ -20,7 +21,29 @@ export const FEE_SCHEDULE_TIERS: FeeScheduleTierSummary[] = [
   { id: "tier-3", label: "Tier 3", tenureRange: "365+ days", exitFeeRate: "0.25%" },
 ];
 
-export const FULL_FEE_SCHEDULE_HREF = "/vaults#fee-schedule";
+/** Exit-fee tier as stored on the vault: from `thresholdSecs` of tenure on. */
+export interface OnChainExitTier {
+  thresholdSecs: number;
+  rateBps: number;
+}
+
+/** Turn on-chain exit tiers into the summary rows shown before deposit. */
+export function exitTiersToSummary(tiers: OnChainExitTier[]): FeeScheduleTierSummary[] {
+  const sorted = [...tiers].sort((a, b) => a.thresholdSecs - b.thresholdSecs);
+  return sorted.map((tier, i) => {
+    const fromDays = Math.floor(tier.thresholdSecs / 86_400);
+    const next = sorted[i + 1];
+    const tenureRange = next
+      ? `${fromDays}–${Math.floor(next.thresholdSecs / 86_400) - 1} days`
+      : `${fromDays}+ days`;
+    return {
+      id: `tier-${i + 1}`,
+      label: `Tier ${i + 1}`,
+      tenureRange,
+      exitFeeRate: formatBps(tier.rateBps),
+    };
+  });
+}
 
 /**
  * Format basis points as a percentage string with two decimal places (e.g. 200 -> "2.00%").

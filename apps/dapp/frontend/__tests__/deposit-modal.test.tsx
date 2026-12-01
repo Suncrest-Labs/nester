@@ -74,14 +74,13 @@ describe("DepositModal", () => {
     expect(screen.getByText(/estimated annual yield/i)).toBeInTheDocument();
   });
 
-  it("shows fee schedule summary and link to full schedule before deposit", () => {
+  it("shows the default fee schedule summary before on-chain tiers load", () => {
     render(<DepositModal open vault={mockVault} onClose={() => {}} />);
     const summary = screen.getByTestId("fee-schedule-summary");
     expect(summary).toHaveTextContent(/Tier 1/i);
     expect(summary).toHaveTextContent(/Tier 2/i);
     expect(summary).toHaveTextContent(/Tier 3/i);
-    const link = screen.getByTestId("full-fee-schedule-link");
-    expect(link).toHaveAttribute("href", "/vaults#fee-schedule");
+    expect(screen.getByTestId("fee-schedule-default-note")).toBeInTheDocument();
   });
 
   it("displays error for insufficient balance", () => {

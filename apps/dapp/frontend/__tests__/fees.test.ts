@@ -39,3 +39,19 @@ describe("fees helpers", () => {
     expect(getNextLowerTierDate(400 * SECONDS_PER_DAY, null, nowMs)).toBeNull();
   });
 });
+
+describe("exitTiersToSummary", () => {
+  it("orders on-chain tiers and derives tenure ranges in days", async () => {
+    const { exitTiersToSummary } = await import("@/lib/fees");
+    const rows = exitTiersToSummary([
+      { thresholdSecs: 365 * 86_400, rateBps: 25 },
+      { thresholdSecs: 0, rateBps: 200 },
+      { thresholdSecs: 90 * 86_400, rateBps: 100 },
+    ]);
+    expect(rows.map((r) => [r.tenureRange, r.exitFeeRate])).toEqual([
+      ["0–89 days", "2.00%"],
+      ["90–364 days", "1.00%"],
+      ["365+ days", "0.25%"],
+    ]);
+  });
+});

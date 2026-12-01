@@ -24,7 +24,8 @@ import { applySlippage } from "@/lib/slippage";
 import { useMoneyPathStatus } from "@/hooks/useMoneyPathStatus";
 import { pauseMessage } from "@/lib/money-path";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { FEE_SCHEDULE_TIERS, FULL_FEE_SCHEDULE_HREF } from "@/lib/fees";
+import { FEE_SCHEDULE_TIERS, exitTiersToSummary } from "@/lib/fees";
+import { fetchExitFeeTiers } from "@/lib/stellar/transaction";
 import { useDepositPreflight } from "@/hooks/useDepositPreflight";
 import { addUsdcTrustline, preflightMessage } from "@/lib/stellar/preflight";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
@@ -259,6 +260,17 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
 
   const amount = Number(amountInput) || 0;
   const meta = vault ? getVaultMeta(vault) : null;
+  const [exitTiers, setExitTiers] = useState<typeof FEE_SCHEDULE_TIERS | null>(null);
+  useEffect(() => {
+    if (!open || !address || !vault?.contractAddress) return;
+    let cancelled = false;
+    fetchExitFeeTiers({ walletAddress: address, contractId: vault.contractAddress }).then((tiers) => {
+      if (!cancelled) setExitTiers(tiers ? exitTiersToSummary(tiers) : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, address, vault?.contractAddress]);
   const balance = getAvailableBalance(selectedAsset);
 
   const validationError = useMemo(() => {
@@ -629,17 +641,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   <p className="font-medium uppercase tracking-[0.14em] text-muted-foreground">
                     Fee Schedule Summary
                   </p>
-                  <Link
-                    href={FULL_FEE_SCHEDULE_HREF}
-                    data-testid="full-fee-schedule-link"
-                    className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2 hover:opacity-80"
-                  >
-                    Full fee schedule
-                    <ExternalLink className="h-3 w-3" />
-                  </Link>
+                  {!exitTiers && (
+                    <span data-testid="fee-schedule-default-note" className="text-muted-foreground">
+                      Default schedule
+                    </span>
+                  )}
                 </div>
                 <div className="mt-2.5 space-y-1.5 text-muted-foreground">
-                  {FEE_SCHEDULE_TIERS.map((tier) => (
+                  {(exitTiers ?? FEE_SCHEDULE_TIERS).map((tier) => (
                     <div key={tier.id} className="flex items-center justify-between">
                       <span>
                         {tier.label} ({tier.tenureRange})

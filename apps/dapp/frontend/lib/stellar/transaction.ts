@@ -7,6 +7,7 @@ import {
   nativeToScVal,
   scValToNative,
   Address,
+  xdr,
 } from "@stellar/stellar-sdk";
 
 import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
@@ -428,6 +429,38 @@ export interface FeeSchedulePreviewResult {
   nextBoundaryPerfFeeBps: number;
   available: boolean;
   error?: string;
+}
+
+/**
+ * Read the vault's configured exit-fee tiers (`get_fee_tiers(Exit)`).
+ * Returns null when they cannot be read, so callers fall back to defaults.
+ */
+export async function fetchExitFeeTiers(params: {
+  walletAddress: string;
+  contractId: string;
+}): Promise<{ thresholdSecs: number; rateBps: number }[] | null> {
+  try {
+    const network = getCurrentNetwork();
+    const server = getServer(network.rpcUrl);
+    const account = await server.getAccount(params.walletAddress);
+    const contract = new Contract(assertValidContractId(params.contractId, "vault contract"));
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(contract.call("get_fee_tiers", xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Exit")])))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(sim)) return null;
+    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+    if (!result) return null;
+    const raw = scValToNative(result.retval) as { threshold: bigint | number; rate_bps: number }[];
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    return raw.map((tier) => ({ thresholdSecs: Number(tier.threshold), rateBps: Number(tier.rate_bps) }));
+  } catch {
+    return null;
+  }
 }
 
 /**

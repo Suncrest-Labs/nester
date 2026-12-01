@@ -51,7 +51,6 @@ test.describe('Deposit / Withdraw journey', () => {
       const modal = page.getByRole('dialog');
       await expect(modal).toBeVisible();
       await expect(modal.getByTestId('fee-schedule-summary')).toBeVisible();
-      await expect(modal.getByTestId('full-fee-schedule-link')).toHaveAttribute('href', '/vaults#fee-schedule');
 
       await modal.getByPlaceholder('0.00').fill(depositAmount);
       await modal.getByRole('button', { name: /confirm/i }).click();
