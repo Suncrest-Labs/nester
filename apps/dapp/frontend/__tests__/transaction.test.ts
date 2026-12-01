@@ -17,8 +17,12 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
     Transaction: class FakeTransaction {
       source = "GTEST";
       timeBounds = { minTime: "0", maxTime: "1" };
+      private readonly txHash: string;
+      constructor(signedXdr: string) {
+        this.txHash = signedXdr === "signed-second" ? "e".repeat(64) : "f".repeat(64);
+      }
       hash() {
-        return Buffer.from("f".repeat(64), "hex");
+        return Buffer.from(this.txHash, "hex");
       }
     },
   };
@@ -171,13 +175,20 @@ describe("submitTransaction txTooLate", () => {
 
   it("persists a submission and marks it confirmed after RPC success", async () => {
     vi.useFakeTimers();
-    sendTransaction.mockResolvedValue({ status: "PENDING", hash: "f".repeat(64) });
+    sendTransaction.mockResolvedValue({
+      status: "PENDING",
+      hash: "f".repeat(64),
+      latestLedger: 30,
+    });
     getTransaction.mockResolvedValue({ status: "SUCCESS", ledger: 42 });
 
     const submission = submitTransaction("signed");
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(submission).resolves.toMatchObject({ txHash: "f".repeat(64), ledger: 42 });
-    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("confirmed");
+    expect(getSubmittedTransactions("GTEST", "testnet")[0]).toMatchObject({
+      status: "confirmed",
+      submissionLedger: 30,
+    });
   });
 
   it("marks on-chain failures as failed", async () => {
@@ -232,6 +243,46 @@ describe("submitTransaction txTooLate", () => {
     expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("pending");
   });
 
+  it("archives minTime=0 only when RPC retention covers the recorded submission ledger", async () => {
+    const record = recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "b".repeat(64),
+      minTime: 0,
+      maxTime: 20,
+      submissionLedger: 30,
+    });
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: 21,
+      oldestLedger: 30,
+      oldestLedgerCloseTime: 20,
+    });
+
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0]).toMatchObject({
+      txHash: record.txHash,
+      status: "archived",
+    });
+  });
+
+  it("keeps minTime=0 unresolved when no trusted submission-ledger boundary exists", async () => {
+    recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "9".repeat(64),
+      minTime: 0,
+      maxTime: 20,
+    });
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: 21,
+      oldestLedger: 30,
+      oldestLedgerCloseTime: 20,
+    });
+
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("pending");
+  });
+
   it("does not expire an unbounded or legacy zero-maxTime submission", async () => {
     const record = recordSubmittedTransaction("GTEST", "testnet", {
       txHash: "c".repeat(64),
@@ -272,11 +323,10 @@ describe("submitTransaction txTooLate", () => {
     );
     getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
-    const firstSubmission = submitTransaction("signed");
+    const firstSubmission = submitTransaction("signed-first");
+    const secondSubmission = submitTransaction("signed-second");
     await sendStarted;
-    await expect(submitTransaction("signed")).rejects.toBeInstanceOf(
-      AmbiguousTransactionError
-    );
+    await expect(secondSubmission).rejects.toBeInstanceOf(AmbiguousTransactionError);
     expect(sendTransaction).toHaveBeenCalledTimes(1);
 
     finishSend({

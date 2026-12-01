@@ -18,6 +18,7 @@ import {
   getSubmittedTransactions,
   hasAmbiguousTransaction,
   recordSubmittedTransaction,
+  updateSubmittedTransactionSubmissionLedger,
   updateSubmittedTransactionStatus,
 } from "@/lib/stellar/transaction-history";
 
@@ -637,6 +638,14 @@ export async function submitTransaction(
   if (existing) throw new TransactionAlreadyResolvedError(txHash, existing.status);
 
   const sendResult = await server.sendTransaction(tx);
+  if (Number.isSafeInteger(sendResult.latestLedger) && sendResult.latestLedger > 0) {
+    updateSubmittedTransactionSubmissionLedger(
+      walletAddress,
+      network.id,
+      txHash,
+      sendResult.latestLedger
+    );
+  }
 
   if (sendResult.status === "ERROR") {
     if (isTxTooLate(sendResult.errorResult)) {
@@ -699,24 +708,32 @@ async function refreshPendingSubmissions(
       updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "confirmed");
     } else if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
       updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "failed");
-    } else if (
-      result.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND &&
-      record.maxTime !== null &&
-      record.maxTime !== 0 &&
-      record.minTime !== null &&
-      record.minTime > 0 &&
-      typeof result.latestLedgerCloseTime === "number" &&
-      result.latestLedgerCloseTime > record.maxTime &&
-      typeof result.oldestLedgerCloseTime === "number" &&
-      result.oldestLedgerCloseTime <= record.minTime
-    ) {
-      updateSubmittedTransactionStatus(
-        walletAddress,
-        networkId,
-        record.txHash,
-        "archived",
-        result.latestLedgerCloseTime * 1000
-      );
+    } else if (result.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const hasSubmissionLedgerCoverage =
+        record.submissionLedger !== null &&
+        record.submissionLedger !== undefined &&
+        typeof result.oldestLedger === "number" &&
+        result.oldestLedger <= record.submissionLedger;
+      const hasBoundedTimeCoverage =
+        record.minTime !== null &&
+        record.minTime > 0 &&
+        typeof result.oldestLedgerCloseTime === "number" &&
+        result.oldestLedgerCloseTime <= record.minTime;
+      if (
+        record.maxTime !== null &&
+        record.maxTime !== 0 &&
+        typeof result.latestLedgerCloseTime === "number" &&
+        result.latestLedgerCloseTime > record.maxTime &&
+        (hasSubmissionLedgerCoverage || hasBoundedTimeCoverage)
+      ) {
+        updateSubmittedTransactionStatus(
+          walletAddress,
+          networkId,
+          record.txHash,
+          "archived",
+          result.latestLedgerCloseTime * 1000
+        );
+      }
     }
   }
   return getSubmittedTransactions(walletAddress, networkId);

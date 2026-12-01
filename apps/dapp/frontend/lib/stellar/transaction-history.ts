@@ -11,6 +11,7 @@ export interface SubmittedTransaction {
   submittedAt: number;
   minTime: number | null;
   maxTime: number | null;
+  submissionLedger?: number | null;
 }
 
 function storageKey(walletAddress: string, networkId: NetworkId) {
@@ -28,7 +29,10 @@ function isSubmittedTransaction(value: unknown): value is SubmittedTransaction {
       record.status === "failed" ||
       record.status === "archived") &&
     (record.minTime === null || typeof record.minTime === "number") &&
-    (record.maxTime === null || typeof record.maxTime === "number")
+    (record.maxTime === null || typeof record.maxTime === "number") &&
+    (record.submissionLedger === undefined ||
+      record.submissionLedger === null ||
+      typeof record.submissionLedger === "number")
   );
 }
 
@@ -56,6 +60,7 @@ export function recordSubmittedTransaction(
   const record: SubmittedTransaction = {
     ...transaction,
     maxTime: transaction.maxTime === 0 ? null : transaction.maxTime,
+    submissionLedger: transaction.submissionLedger ?? null,
     status: "pending",
     submittedAt: Date.now(),
   };
@@ -79,6 +84,28 @@ export function recordSubmittedTransaction(
     throw new Error("Unable to safely save this transaction before submission. Please try again.");
   }
   return record;
+}
+
+export function updateSubmittedTransactionSubmissionLedger(
+  walletAddress: string,
+  networkId: NetworkId,
+  txHash: string,
+  submissionLedger: number
+): SubmittedTransaction {
+  if (!Number.isSafeInteger(submissionLedger) || submissionLedger <= 0) {
+    throw new Error("Cannot save an invalid RPC submission ledger.");
+  }
+  const records = getSubmittedTransactions(walletAddress, networkId);
+  const current = records.find((record) => record.txHash === txHash);
+  if (!current) throw new Error("Cannot save a submission ledger without a recorded transaction.");
+  if (current.submissionLedger !== null && current.submissionLedger !== undefined) return current;
+
+  const updated = { ...current, submissionLedger };
+  const next = records.map((record) => (record.txHash === txHash ? updated : record));
+  if (!safeStorage.set(storageKey(walletAddress, networkId), next)) {
+    throw new Error("Unable to safely save the RPC submission boundary.");
+  }
+  return updated;
 }
 
 export function updateSubmittedTransactionStatus(
