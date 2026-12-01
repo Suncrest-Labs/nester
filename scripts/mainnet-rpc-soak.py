@@ -317,6 +317,10 @@ class SoakRunner:
             kind = latest_resp.error_kind or "rpc_error"
             error_counts[kind] = error_counts.get(kind, 0) + 1
 
+        # Opaque getEvents paging token while draining a full page; None means
+        # the next request starts from the ledger cursor.
+        page_token: str | None = None
+
         while cursor > 0:
             now_mono = self._monotonic()
             if total_polls > 0 and now_mono >= deadline:
@@ -325,10 +329,15 @@ class SoakRunner:
             total_polls += 1
             total_requests += 1
 
-            params: dict[str, Any] = {
-                "startLedger": cursor,
-                "pagination": {"limit": self.config.page_limit},
-            }
+            if page_token:
+                params: dict[str, Any] = {
+                    "pagination": {"cursor": page_token, "limit": self.config.page_limit},
+                }
+            else:
+                params = {
+                    "startLedger": cursor,
+                    "pagination": {"limit": self.config.page_limit},
+                }
             if self.config.contract_ids:
                 params["filters"] = [{"type": "contract", "contractIds": self.config.contract_ids}]
 
@@ -361,10 +370,17 @@ class SoakRunner:
                     if ev_ledger > max_event_ledger:
                         max_event_ledger = ev_ledger
 
-                # Advance cursor monotonically, matching EventPoller semantics.
+                # Advance cursor monotonically, matching EventPoller semantics:
+                # a full page means more events may follow, so keep paging from
+                # the last event instead of jumping to the tip and skipping them.
                 next_cursor = max(cursor, max_event_ledger)
-                if rpc_latest > next_cursor:
-                    next_cursor = rpc_latest
+                page_full = len(events) >= self.config.page_limit
+                if page_full:
+                    page_token = resp.result.get("cursor") or events[-1].get("pagingToken") or events[-1].get("id")
+                else:
+                    page_token = None
+                    if rpc_latest > next_cursor:
+                        next_cursor = rpc_latest
 
                 if next_cursor < cursor:
                     cursor_regressed = True

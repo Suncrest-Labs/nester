@@ -74,6 +74,45 @@ class TestHelpers(unittest.TestCase):
 
 
 class TestSoakRunner(unittest.TestCase):
+
+    def test_full_page_is_drained_before_jumping_to_tip(self) -> None:
+        clock = FakeClock()
+        rpc = FakeRPCClient(
+            [
+                soak.RPCResponse(result={"sequence": 1000}, status_code=200, latency_ms=10.0),
+                # Full page (limit 2): more events may follow at the same ledgers.
+                soak.RPCResponse(
+                    result={
+                        "latestLedger": 1100,
+                        "cursor": "page-2",
+                        "events": [{"id": "ev-1", "ledger": 990}, {"id": "ev-2", "ledger": 991}],
+                    },
+                    status_code=200,
+                    latency_ms=10.0,
+                ),
+                soak.RPCResponse(
+                    result={"latestLedger": 1100, "events": [{"id": "ev-3", "ledger": 992}]},
+                    status_code=200,
+                    latency_ms=10.0,
+                ),
+            ]
+        )
+        cfg = soak.SoakConfig(
+            rpc_url="https://mainnet.sorobanrpc.com",
+            duration_seconds=10.0,
+            poll_interval_seconds=6.0,
+            cold_start_offset=12,
+            gap_alert_ledgers=50,
+            provider_max_rps=10.0,
+            page_limit=2,
+        )
+        soak.SoakRunner(
+            cfg, rpc_client=rpc, monotonic_fn=clock.monotonic, sleep_fn=clock.sleep, now_fn=clock.now
+        ).run()
+        second_poll = rpc.calls[2][1]
+        self.assertEqual(second_poll["pagination"]["cursor"], "page-2")
+        self.assertNotIn("startLedger", second_poll)
+
     def test_happy_path_continuous_cursor_and_dedup(self) -> None:
         clock = FakeClock()
         rpc = FakeRPCClient(
