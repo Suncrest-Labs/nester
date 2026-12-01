@@ -126,6 +126,11 @@ fn set_entry(env: &Env, entry: &QueueEntry) {
     env.storage()
         .persistent()
         .set(&QueueDataKey::Entry(entry.seq), entry);
+    env.storage().persistent().extend_ttl(
+        &QueueDataKey::Entry(entry.seq),
+        nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+        nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+    );
 }
 
 fn remove_entry(env: &Env, seq: u64) {
@@ -142,6 +147,11 @@ fn set_user_seq(env: &Env, user: &Address, seq: u64) {
     env.storage()
         .persistent()
         .set(&QueueDataKey::UserSeq(user.clone()), &seq);
+    env.storage().persistent().extend_ttl(
+        &QueueDataKey::UserSeq(user.clone()),
+        nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+        nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+    );
 }
 
 fn remove_user_seq(env: &Env, user: &Address) {

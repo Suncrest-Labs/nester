@@ -661,6 +661,8 @@ fn spend_allowance(env: &Env, from: &Address, spender: &Address, amount: i128) {
     }
     let key = DataKey::Allowance(from.clone(), spender.clone());
     let existing: AllowanceValue = env.storage().persistent().get(&key).unwrap();
+    // ttl-check: skip — an allowance lives until its expiration_ledger (set in
+    // approve); spending it must not extend that lifetime.
     env.storage().persistent().set(
         &key,
         &AllowanceValue {

@@ -180,6 +180,11 @@ impl RecurringDepositContract {
         env.storage()
             .persistent()
             .set(&DataKey::Mandate(mandate_counter), &mandate);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Mandate(mandate_counter),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Update user's mandate list
         let mut updated_mandates = user_mandates;
@@ -187,6 +192,11 @@ impl RecurringDepositContract {
         env.storage()
             .persistent()
             .set(&DataKey::UserMandates(user.clone()), &updated_mandates);
+        env.storage().persistent().extend_ttl(
+            &DataKey::UserMandates(user.clone()),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Emit event — topics: (MANDATE, MDT_CRTD, user)
         emit_event(
@@ -281,6 +291,11 @@ impl RecurringDepositContract {
         env.storage()
             .persistent()
             .set(&DataKey::Mandate(mandate_id), &mandate);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Mandate(mandate_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Emit event — topics: (MANDATE, MDT_EXEC, user)
         emit_event(
@@ -324,6 +339,11 @@ impl RecurringDepositContract {
         env.storage()
             .persistent()
             .set(&DataKey::Mandate(mandate_id), &mandate);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Mandate(mandate_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Emit event — topics: (MANDATE, MDT_CANC, user)
         emit_event(
@@ -360,6 +380,11 @@ impl RecurringDepositContract {
         env.storage()
             .persistent()
             .set(&DataKey::Mandate(mandate_id), &mandate);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Mandate(mandate_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Emit event — topics: (MANDATE, MDT_PAUSE, user)
         emit_event(
