@@ -22,9 +22,7 @@
 #![no_std]
 
 soroban_sdk::contractmeta!(key = "name", val = "VaultTokenContract");
-soroban_sdk::contractmeta!(key = "version", val = env!("CARGO_PKG_VERSION"));
 soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
-soroban_sdk::contractmeta!(key = "commit", val = env!("GIT_COMMIT_HASH"));
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, Env, String,
@@ -113,10 +111,7 @@ impl VaultTokenContract {
         // Recipient gets a fresh deposit timestamp so they cannot inherit an
         // old timestamp and bypass the early-withdrawal fee immediately after
         // receiving shares.
-        env.storage().persistent().set(
-            &DataKey::DepositTimestamp(to.clone()),
-            &env.ledger().timestamp(),
-        );
+        set_deposit_timestamp(&env, &to);
         // Sender's timestamp is no longer meaningful once their balance is zero.
         if get_balance(&env, &from) == 0 {
             env.storage()
@@ -134,10 +129,7 @@ impl VaultTokenContract {
         spend_balance(&env, &from, amount);
         receive_balance(&env, &to, amount);
         // Same timestamp semantics as transfer().
-        env.storage().persistent().set(
-            &DataKey::DepositTimestamp(to.clone()),
-            &env.ledger().timestamp(),
-        );
+        set_deposit_timestamp(&env, &to);
         if get_balance(&env, &from) == 0 {
             env.storage()
                 .persistent()
@@ -157,13 +149,29 @@ impl VaultTokenContract {
         expiration_ledger: u32,
     ) {
         from.require_auth();
-        env.storage().instance().set(
-            &DataKey::Allowance(from.clone(), spender.clone()),
+        if amount < 0 {
+            panic_with_error!(&env, ContractError::InvalidAmount);
+        }
+        let current_ledger = env.ledger().sequence();
+        if amount > 0 && expiration_ledger < current_ledger {
+            panic_with_error!(&env, ContractError::InvalidOperation);
+        }
+        if amount > 0 && expiration_ledger - current_ledger > env.storage().max_ttl() {
+            panic_with_error!(&env, ContractError::InvalidOperation);
+        }
+
+        let key = DataKey::Allowance(from.clone(), spender.clone());
+        env.storage().persistent().set(
+            &key,
             &AllowanceValue {
                 amount,
                 expiration_ledger,
             },
         );
+        if amount > 0 && expiration_ledger > current_ledger {
+            let ttl = expiration_ledger - current_ledger;
+            env.storage().persistent().extend_ttl(&key, ttl, ttl);
+        }
         env.events().publish(
             (symbol_short!("approve"), from, spender),
             (amount, expiration_ledger),
@@ -250,7 +258,8 @@ impl VaultTokenContract {
     /// Preview: shares a deposit of `amount` would mint **right now**.
     /// Does not change state.
     pub fn shares_for_deposit(env: Env, amount: i128) -> i128 {
-        shares_for_deposit_math(amount, get_total_supply(&env), get_total_assets(&env))
+        try_shares_for_deposit_math(amount, get_total_supply(&env), get_total_assets(&env))
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     /// Preview: underlying that `shares` would redeem for **right now**.
@@ -288,16 +297,14 @@ impl VaultTokenContract {
         require_vault(&env);
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        let shares = shares_for_deposit_math(amount, total_supply, total_assets);
+        let shares = try_shares_for_deposit_math(amount, total_supply, total_assets)
+            .unwrap_or_else(|e| panic_with_error!(&env, e));
         receive_balance(&env, &to, shares);
         set_total_supply(&env, total_supply + shares);
         set_total_assets(&env, total_assets + amount);
         // Record deposit time so the vault can enforce the early-withdrawal
         // lock period even when shares are later received via transfer.
-        env.storage().persistent().set(
-            &DataKey::DepositTimestamp(to.clone()),
-            &env.ledger().timestamp(),
-        );
+        set_deposit_timestamp(&env, &to);
         env.events()
             .publish((symbol_short!("mint"), to), (shares, amount));
         shares
@@ -381,10 +388,14 @@ impl VaultTokenContract {
     /// contract.  Returns 0 if no timestamp has been recorded (e.g. the user
     /// has never received shares via deposit or transfer).
     pub fn get_deposit_time(env: Env, user: Address) -> u64 {
-        env.storage()
-            .persistent()
-            .get(&DataKey::DepositTimestamp(user))
-            .unwrap_or(0)
+        let key = DataKey::DepositTimestamp(user);
+        match env.storage().persistent().get::<DataKey, u64>(&key) {
+            Some(timestamp) => {
+                bump_persistent(&env, &key);
+                timestamp
+            }
+            None => 0,
+        }
     }
 
     pub fn version(env: Env) -> soroban_sdk::String {
@@ -400,12 +411,16 @@ impl VaultTokenContract {
         };
         match user {
             None => {
-                env.storage()
-                    .instance()
-                    .extend_ttl(INSTANCE_TTL_THRESHOLD_LEDGERS, INSTANCE_TTL_EXTEND_TO_LEDGERS);
+                env.storage().instance().extend_ttl(
+                    INSTANCE_TTL_THRESHOLD_LEDGERS,
+                    INSTANCE_TTL_EXTEND_TO_LEDGERS,
+                );
             }
             Some(u) => {
-                for key in [DataKey::Balance(u.clone()), DataKey::DepositTimestamp(u.clone())] {
+                for key in [
+                    DataKey::Balance(u.clone()),
+                    DataKey::DepositTimestamp(u.clone()),
+                ] {
                     if env.storage().persistent().has(&key) {
                         env.storage().persistent().extend_ttl(
                             &key,
@@ -423,16 +438,29 @@ impl VaultTokenContract {
 // Pure exchange-rate math
 // ---------------------------------------------------------------------------
 
-/// Shares to mint for a deposit of `amount`.
+/// Fallible share calculation for a deposit of `amount`.
 ///
-/// * First deposit (`total_supply == 0`): issues 1:1.
-/// * Subsequent: `floor(amount * total_supply / total_assets)`.
-pub fn shares_for_deposit_math(amount: i128, total_supply: i128, total_assets: i128) -> i128 {
-    if total_supply == 0 || total_assets == 0 {
-        amount
+/// A live supply backed by zero assets is an impaired vault, not a first
+/// deposit. Rejecting it prevents a new depositor from recapitalising existing
+/// holders while receiving an incorrect 1:1 ownership fraction.
+pub fn try_shares_for_deposit_math(
+    amount: i128,
+    total_supply: i128,
+    total_assets: i128,
+) -> Result<i128, ContractError> {
+    if total_supply == 0 {
+        Ok(amount)
+    } else if total_assets == 0 {
+        Err(ContractError::InvalidOperation)
     } else {
-        amount * total_supply / total_assets
+        Ok(amount * total_supply / total_assets)
     }
+}
+
+/// Shares to mint for a deposit of `amount`.
+pub fn shares_for_deposit_math(amount: i128, total_supply: i128, total_assets: i128) -> i128 {
+    try_shares_for_deposit_math(amount, total_supply, total_assets)
+        .expect("impaired vault cannot mint shares")
 }
 
 /// Underlying amount for `shares`.
@@ -450,17 +478,39 @@ pub fn amount_for_shares_math(shares: i128, total_supply: i128, total_assets: i1
 // Storage helpers
 // ---------------------------------------------------------------------------
 
-fn get_balance(env: &Env, account: &Address) -> i128 {
-    env.storage()
-        .instance()
-        .get::<DataKey, i128>(&DataKey::Balance(account.clone()))
-        .unwrap_or(0_i128)
+// Per-account keys live in persistent storage: instance storage is one
+// ledger entry, so keeping holders there grows the cost of every call (#1470).
+
+fn bump_persistent(env: &Env, key: &DataKey) {
+    env.storage().persistent().extend_ttl(
+        key,
+        nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+        nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+    );
 }
 
+/// Reads renew the entry's TTL too, so a holder who only receives or is
+/// queried by the vault stays live without a separate keeper call.
+fn get_balance(env: &Env, account: &Address) -> i128 {
+    let key = DataKey::Balance(account.clone());
+    match env.storage().persistent().get::<DataKey, i128>(&key) {
+        Some(balance) => {
+            bump_persistent(env, &key);
+            balance
+        }
+        None => 0,
+    }
+}
+
+/// A zero balance is removed rather than stored, so it pays no rent.
 fn set_balance(env: &Env, account: &Address, amount: i128) {
-    env.storage()
-        .instance()
-        .set(&DataKey::Balance(account.clone()), &amount);
+    let key = DataKey::Balance(account.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
+        bump_persistent(env, &key);
+    }
 }
 
 fn receive_balance(env: &Env, account: &Address, amount: i128) {
@@ -500,7 +550,7 @@ fn set_total_assets(env: &Env, value: i128) {
 fn get_allowance(env: &Env, from: &Address, spender: &Address) -> i128 {
     match env
         .storage()
-        .instance()
+        .persistent()
         .get::<DataKey, AllowanceValue>(&DataKey::Allowance(from.clone(), spender.clone()))
     {
         None => 0,
@@ -520,14 +570,22 @@ fn spend_allowance(env: &Env, from: &Address, spender: &Address, amount: i128) {
         panic_with_error!(env, ContractError::Unauthorized);
     }
     let key = DataKey::Allowance(from.clone(), spender.clone());
-    let existing: AllowanceValue = env.storage().instance().get(&key).unwrap();
-    env.storage().instance().set(
+    let existing: AllowanceValue = env.storage().persistent().get(&key).unwrap();
+    env.storage().persistent().set(
         &key,
         &AllowanceValue {
             amount: current - amount,
             expiration_ledger: existing.expiration_ledger,
         },
     );
+}
+
+fn set_deposit_timestamp(env: &Env, account: &Address) {
+    let key = DataKey::DepositTimestamp(account.clone());
+    env.storage()
+        .persistent()
+        .set(&key, &env.ledger().timestamp());
+    bump_persistent(env, &key);
 }
 
 /// Panic unless the invocation is authorised by the stored Vault address.

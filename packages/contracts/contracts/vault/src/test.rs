@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 //! Authorization test matrix for every protected Vault entrypoint.
 //!
 //! Role-negative calls use valid arguments with `mock_all_auths`, isolating
@@ -45,7 +43,9 @@ use nester_access_control::Role;
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
     testutils::{Address as _, Events as _, Ledger, LedgerInfo},
-    token, Address, BytesN, Env, IntoVal, String, Symbol, Vec,
+    token,
+    xdr::{LedgerKey, ScVal},
+    Address, BytesN, Env, IntoVal, String, Symbol, Vec,
 };
 use vault_token::{VaultTokenContract, VaultTokenContractClient};
 
@@ -1732,7 +1732,7 @@ fn test_harvest_rate_limited_within_interval() {
 
 #[test]
 fn test_harvest_rate_limit_is_per_user() {
-    let (env, admin, token, vault, _treasury) = setup();
+    let (env, _admin, token, vault, _treasury) = setup();
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
     mint(&token, &alice, 1_000 * XLM);
@@ -1740,6 +1740,8 @@ fn test_harvest_rate_limit_is_per_user() {
     vault.deposit(&alice, &(1_000 * XLM), &0);
     vault.deposit(&bob, &(1_000 * XLM), &0);
 
+    // Timestamp 0 is the contract's "never harvested" sentinel.
+    advance_time(&env, 1);
     vault.harvest(&alice);
     // Alice's harvest must not block Bob.
     assert!(vault.try_harvest(&bob).is_ok());
@@ -2289,7 +2291,10 @@ fn emergency_withdraw_blocked_by_degraded_source_failures_alone() {
     vault.record_source_failure(&admin);
     vault.record_source_failure(&admin);
     vault.record_source_failure(&admin);
-    assert_eq!(vault.get_breaker_status().severity, Severity::DepositsHalted);
+    assert_eq!(
+        vault.get_breaker_status().severity,
+        Severity::DepositsHalted
+    );
 
     // A degraded yield source on its own is documented as *not* sufficient
     // to unlock the emergency exit — only an explicit pause or an escalation
@@ -2321,7 +2326,11 @@ fn emergency_withdraw_recovers_principal_once_degraded_state_escalates_to_full_h
     assert_eq!(vault.get_breaker_status().severity, Severity::FullHalt);
 
     let returned = vault.emergency_withdraw(&user);
-    assert_eq!(returned, 500 * XLM, "user must recover their full principal");
+    assert_eq!(
+        returned,
+        500 * XLM,
+        "user must recover their full principal"
+    );
 }
 
 #[test]
@@ -2341,7 +2350,11 @@ fn emergency_withdraw_all_unwinds_healthy_positions_when_one_adapter_fails_while
     vault.pause(&admin);
     let result = vault.emergency_withdraw_all(&user);
 
-    assert_eq!(result.failed.len(), 1, "the failing adapter must not block others");
+    assert_eq!(
+        result.failed.len(),
+        1,
+        "the failing adapter must not block others"
+    );
     assert_eq!(result.failed.get(0).unwrap().protocol, aave);
     assert_eq!(result.succeeded.len(), 1);
     assert_eq!(result.succeeded.get(0).unwrap().protocol, blend);
@@ -3041,7 +3054,9 @@ fn execute_upgrade_before_eta_is_rejected_even_for_upgrader() {
     );
 
     // The pending upgrade must remain untouched since no execution succeeded.
-    let pending = vault.get_pending_upgrade().expect("pending upgrade must persist");
+    let pending = vault
+        .get_pending_upgrade()
+        .expect("pending upgrade must persist");
     assert_eq!(pending.wasm_hash, new_hash);
     assert_eq!(pending.eta, eta);
 }
@@ -3328,7 +3343,7 @@ mod locks_test {
         // Locked shares still count toward the total balance...
         assert_eq!(vault.get_balance(&user), 500 * XLM);
         // ...but are not free to withdraw as flexible shares.
-        let result = vault.try_withdraw(&user, &(1 * XLM), &0);
+        let result = vault.try_withdraw(&user, &XLM, &0);
         assert!(
             result.is_err(),
             "withdraw must reject shares that are locked"
@@ -3364,10 +3379,10 @@ mod locks_test {
         mint(&token, &user, 1_000_000 * XLM);
 
         for _ in 0..20 {
-            vault.deposit_locked(&user, &(1 * XLM), &0, &THIRTY_DAYS);
+            vault.deposit_locked(&user, &XLM, &0, &THIRTY_DAYS);
         }
         // The 21st simultaneously open lock must be rejected.
-        vault.deposit_locked(&user, &(1 * XLM), &0, &THIRTY_DAYS);
+        vault.deposit_locked(&user, &XLM, &0, &THIRTY_DAYS);
     }
 
     #[test]
@@ -3806,7 +3821,10 @@ mod pause_matrix {
 
         vault.guardian_halt_deposits(&admin);
 
-        assert_eq!(vault.get_breaker_status().severity, Severity::DepositsHalted);
+        assert_eq!(
+            vault.get_breaker_status().severity,
+            Severity::DepositsHalted
+        );
         assert!(!vault.is_paused());
         assert_eq!(vault.get_status(), VaultStatus::Active);
     }
@@ -3844,4 +3862,92 @@ mod pause_matrix {
             prop_assert_eq!(vault.get_shares(&user), shares - to_withdraw);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Deposit cost vs. holder count (#1470)
+// ---------------------------------------------------------------------------
+
+/// Re-creates `addr` (bound to `from`) inside `to`.
+/// CPU and memory of `vault.deposit` for a fresh depositor after
+/// `depositors` other accounts have deposited.
+///
+/// The deposit is measured in a new `Env` restored from a ledger snapshot,
+/// so storage is loaded on demand as on the network instead of the test
+/// host carrying every entry written during setup.
+fn vault_deposit_cost_with_depositors(depositors: u32) -> (u64, u64) {
+    let setup_env = Env::default();
+    setup_env.mock_all_auths();
+    setup_env.budget().reset_unlimited();
+
+    let sac_contract = setup_env.register_stellar_asset_contract_v2(Address::generate(&setup_env));
+    let token_id = sac_contract.address();
+    let sac = token::StellarAssetClient::new(&setup_env, &token_id);
+    let admin = Address::generate(&setup_env);
+    let treasury = setup_env.register_contract(None, MockTreasury);
+    let vault_id = setup_env.register_contract(None, VaultContract);
+    let vault_token_id = setup_env.register_contract(None, VaultTokenContract);
+    let vault = VaultContractClient::new(&setup_env, &vault_id);
+    vault.initialize(&admin, &token_id, &vault_token_id, &treasury);
+    VaultTokenContractClient::new(&setup_env, &vault_token_id).initialize(
+        &vault_id,
+        &String::from_str(&setup_env, "Nester USDC Vault"),
+        &String::from_str(&setup_env, "nUSDC"),
+        &7u32,
+    );
+
+    for _ in 0..depositors {
+        let user = Address::generate(&setup_env);
+        sac.mint(&user, &(10 * XLM));
+        vault.deposit(&user, &(10 * XLM), &0);
+    }
+    let user = Address::generate(&setup_env);
+    sac.mint(&user, &(10 * XLM));
+
+    // Drop auth nonces recorded during setup: the restored Env replays the
+    // same nonce sequence and would hit "nonce already exists".
+    let mut snapshot = setup_env.to_snapshot();
+    snapshot.ledger.ledger_entries.retain(|(key, _)| {
+        !matches!(
+            key.as_ref(),
+            LedgerKey::ContractData(d) if matches!(d.key, ScVal::LedgerKeyNonce(_))
+        )
+    });
+
+    let env = Env::from_snapshot(snapshot);
+    env.mock_all_auths();
+    let vault_id = nester_test_utils::env::carry_address(&setup_env, &env, &vault_id);
+    let vault_token_id = nester_test_utils::env::carry_address(&setup_env, &env, &vault_token_id);
+    let treasury = nester_test_utils::env::carry_address(&setup_env, &env, &treasury);
+    let user = nester_test_utils::env::carry_address(&setup_env, &env, &user);
+    env.register_contract(Some(&vault_id), VaultContract);
+    env.register_contract(Some(&vault_token_id), VaultTokenContract);
+    env.register_contract(Some(&treasury), MockTreasury);
+    let vault = VaultContractClient::new(&env, &vault_id);
+    let shares = VaultTokenContractClient::new(&env, &vault_token_id);
+    assert_eq!(shares.total_supply(), 10 * XLM * i128::from(depositors));
+    assert_eq!(shares.balance(&user), 0);
+
+    env.budget().reset_default();
+    vault.deposit(&user, &(10 * XLM), &0);
+    (
+        env.budget().cpu_instruction_cost(),
+        env.budget().memory_bytes_cost(),
+    )
+}
+
+#[test]
+fn vault_deposit_cost_does_not_grow_with_holder_count() {
+    let (cpu_1, mem_1) = vault_deposit_cost_with_depositors(1);
+    let (cpu_1000, mem_1000) = vault_deposit_cost_with_depositors(1_000);
+    std::println!("vault_deposit_cost holders=1 cpu={cpu_1} mem={mem_1}");
+    std::println!("vault_deposit_cost holders=1000 cpu={cpu_1000} mem={mem_1000}");
+    assert!(
+        cpu_1000 * 100 <= cpu_1 * 105,
+        "cpu with 1000 holders ({cpu_1000}) is more than 5% above 1 holder ({cpu_1})"
+    );
+    assert!(
+        mem_1000 * 100 <= mem_1 * 105,
+        "mem with 1000 holders ({mem_1000}) is more than 5% above 1 holder ({mem_1})"
+    );
 }
