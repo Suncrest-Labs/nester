@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const sendTransaction = vi.fn();
 const getTransaction = vi.fn();
+const getLatestLedger = vi.fn();
 const getNetwork = vi.fn();
 const walletSign = vi.fn();
 
@@ -10,6 +11,7 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   class FakeServer {
     sendTransaction = sendTransaction;
     getTransaction = getTransaction;
+    getLatestLedger = getLatestLedger;
   }
   return {
     ...actual,
@@ -157,6 +159,7 @@ describe("submitTransaction txTooLate", () => {
     window.localStorage.clear();
     sendTransaction.mockReset();
     getTransaction.mockReset();
+    getLatestLedger.mockReset().mockResolvedValue({ sequence: 29 });
   });
 
   afterEach(() => vi.useRealTimers());
@@ -187,7 +190,7 @@ describe("submitTransaction txTooLate", () => {
     await expect(submission).resolves.toMatchObject({ txHash: "f".repeat(64), ledger: 42 });
     expect(getSubmittedTransactions("GTEST", "testnet")[0]).toMatchObject({
       status: "confirmed",
-      submissionLedger: 30,
+      submissionLedger: 29,
     });
   });
 
@@ -206,6 +209,36 @@ describe("submitTransaction txTooLate", () => {
     expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("failed");
   });
 
+  it("records the pre-send ledger so an ambiguous send rejection can later expire safely", async () => {
+    sendTransaction.mockRejectedValue(new Error("RPC connection interrupted"));
+
+    await expect(submitTransaction("signed")).rejects.toThrow("RPC connection interrupted");
+    expect(getSubmittedTransactions("GTEST", "testnet")[0]).toMatchObject({
+      status: "pending",
+      minTime: 0,
+      maxTime: 1,
+      submissionLedger: 29,
+    });
+
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: "2",
+      oldestLedger: 29,
+      oldestLedgerCloseTime: "1",
+    });
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("archived");
+  });
+
+  it("does not broadcast when it cannot persist a pre-send ledger boundary", async () => {
+    getLatestLedger.mockRejectedValue(new Error("RPC ledger lookup failed"));
+
+    await expect(submitTransaction("signed")).rejects.toThrow("RPC ledger lookup failed");
+    expect(sendTransaction).not.toHaveBeenCalled();
+    expect(getSubmittedTransactions("GTEST", "testnet")).toEqual([]);
+  });
+
   it("archives NOT_FOUND only after time bounds expire", async () => {
     const record = recordSubmittedTransaction("GTEST", "testnet", {
       txHash: "e".repeat(64),
@@ -214,8 +247,8 @@ describe("submitTransaction txTooLate", () => {
     });
     getTransaction.mockResolvedValue({
       status: "NOT_FOUND",
-      latestLedgerCloseTime: 21,
-      oldestLedgerCloseTime: 10,
+      latestLedgerCloseTime: "21",
+      oldestLedgerCloseTime: "10",
     });
 
     await refreshSubmittedTransactions("GTEST", "testnet");
@@ -224,6 +257,28 @@ describe("submitTransaction txTooLate", () => {
       txHash: record.txHash,
       status: "archived",
     });
+  });
+
+  it.each([
+    ["unsafe latest ledger close time", "9007199254740992", "10"],
+    ["malformed latest ledger close time", "not-a-time", "10"],
+    ["unsafe oldest ledger close time", "21", "9007199254740992"],
+    ["malformed oldest ledger close time", "21", "not-a-time"],
+  ])("keeps NOT_FOUND unresolved for %s", async (_description, latest, oldest) => {
+    recordSubmittedTransaction("GTEST", "testnet", {
+      txHash: "7".repeat(64),
+      minTime: 10,
+      maxTime: 20,
+    });
+    getTransaction.mockResolvedValue({
+      status: "NOT_FOUND",
+      latestLedgerCloseTime: latest,
+      oldestLedgerCloseTime: oldest,
+    });
+
+    await refreshSubmittedTransactions("GTEST", "testnet");
+
+    expect(getSubmittedTransactions("GTEST", "testnet")[0].status).toBe("pending");
   });
 
   it("keeps NOT_FOUND unresolved when RPC retention does not cover its time bounds", async () => {

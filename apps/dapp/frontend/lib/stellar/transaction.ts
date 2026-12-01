@@ -18,7 +18,6 @@ import {
   getSubmittedTransactions,
   hasAmbiguousTransaction,
   recordSubmittedTransaction,
-  updateSubmittedTransactionSubmissionLedger,
   updateSubmittedTransactionStatus,
 } from "@/lib/stellar/transaction-history";
 
@@ -630,24 +629,23 @@ export async function submitTransaction(
     );
     if (alreadyRecorded) return alreadyRecorded;
 
+    const latestLedger = await server.getLatestLedger();
+    const submissionLedger = parseRpcInteger(latestLedger.sequence);
+    if (submissionLedger === null || submissionLedger === 0) {
+      throw new Error("Unable to establish a safe pre-submission RPC ledger boundary.");
+    }
+
     recordSubmittedTransaction(walletAddress, network.id, {
       txHash,
       minTime: tx.timeBounds ? Number(tx.timeBounds.minTime) : null,
       maxTime: tx.timeBounds ? Number(tx.timeBounds.maxTime) : null,
+      submissionLedger,
     });
     return null;
   });
   if (existing) throw new TransactionAlreadyResolvedError(txHash, existing.status);
 
   const sendResult = await server.sendTransaction(tx);
-  if (Number.isSafeInteger(sendResult.latestLedger) && sendResult.latestLedger > 0) {
-    updateSubmittedTransactionSubmissionLedger(
-      walletAddress,
-      network.id,
-      txHash,
-      sendResult.latestLedger
-    );
-  }
 
   if (sendResult.status === "ERROR") {
     if (isTxTooLate(sendResult.errorResult)) {
@@ -697,6 +695,12 @@ export async function refreshSubmittedTransactions(
   return refreshPendingSubmissions(walletAddress, networkId, server);
 }
 
+function parseRpcInteger(value: unknown): number | null {
+  if (typeof value === "string" && !/^\d+$/.test(value)) return null;
+  const parsed = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
 async function refreshPendingSubmissions(
   walletAddress: string,
   networkId: NetworkId,
@@ -711,21 +715,24 @@ async function refreshPendingSubmissions(
     } else if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
       updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "failed");
     } else if (result.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const latestLedgerCloseTime = parseRpcInteger(result.latestLedgerCloseTime);
+      const oldestLedgerCloseTime = parseRpcInteger(result.oldestLedgerCloseTime);
+      const oldestLedger = parseRpcInteger(result.oldestLedger);
       const hasSubmissionLedgerCoverage =
         record.submissionLedger !== null &&
         record.submissionLedger !== undefined &&
-        typeof result.oldestLedger === "number" &&
-        result.oldestLedger <= record.submissionLedger;
+        oldestLedger !== null &&
+        oldestLedger <= record.submissionLedger;
       const hasBoundedTimeCoverage =
         record.minTime !== null &&
         record.minTime > 0 &&
-        typeof result.oldestLedgerCloseTime === "number" &&
-        result.oldestLedgerCloseTime <= record.minTime;
+        oldestLedgerCloseTime !== null &&
+        oldestLedgerCloseTime <= record.minTime;
       if (
         record.maxTime !== null &&
         record.maxTime !== 0 &&
-        typeof result.latestLedgerCloseTime === "number" &&
-        result.latestLedgerCloseTime > record.maxTime &&
+        latestLedgerCloseTime !== null &&
+        latestLedgerCloseTime > record.maxTime &&
         (hasSubmissionLedgerCoverage || hasBoundedTimeCoverage)
       ) {
         updateSubmittedTransactionStatus(
@@ -733,7 +740,7 @@ async function refreshPendingSubmissions(
           networkId,
           record.txHash,
           "archived",
-          result.latestLedgerCloseTime * 1000
+          latestLedgerCloseTime * 1000
         );
       }
     }
