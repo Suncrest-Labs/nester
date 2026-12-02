@@ -225,9 +225,10 @@ fn performance_fee_at_harvest_uses_tenure_tiered_rate() {
     // boundary — landing the fee rate cleanly at the flat 1000 bps tier
     // rather than drifting into the day-180-to-365 interpolation zone a
     // later harvest timestamp would cause.
+    let vesting = h.vault().get_yield_vesting_period();
     h.env
         .ledger()
-        .with_mut(|l| l.timestamp = 180 * DAY - h.vault().get_yield_vesting_period() - 1);
+        .with_mut(|l| l.timestamp = 180 * DAY - vesting - 1);
 
     h.vault()
         .grant_role(&h.admin, &user, &nester_access_control::Role::Manager);
