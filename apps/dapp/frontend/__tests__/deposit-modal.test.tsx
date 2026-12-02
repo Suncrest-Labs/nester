@@ -74,6 +74,15 @@ describe("DepositModal", () => {
     expect(screen.getByText(/estimated annual yield/i)).toBeInTheDocument();
   });
 
+  it("shows the default fee schedule summary before on-chain tiers load", () => {
+    render(<DepositModal open vault={mockVault} onClose={() => {}} />);
+    const summary = screen.getByTestId("fee-schedule-summary");
+    expect(summary).toHaveTextContent(/Tier 1/i);
+    expect(summary).toHaveTextContent(/Tier 2/i);
+    expect(summary).toHaveTextContent(/Tier 3/i);
+    expect(screen.getByTestId("fee-schedule-default-note")).toBeInTheDocument();
+  });
+
   it("displays error for insufficient balance", () => {
     render(<DepositModal open vault={mockVault} onClose={() => {}} />);
     fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "5000" } });

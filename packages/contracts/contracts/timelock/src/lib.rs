@@ -165,6 +165,11 @@ impl Timelock {
         };
 
         env.storage().persistent().set(&DataKey::Operation(id), &op);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Operation(id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         // Append to the ID list
         let mut ids: Vec<u64> = env
@@ -227,6 +232,11 @@ impl Timelock {
             env.storage()
                 .persistent()
                 .set(&DataKey::Operation(op_id), &op);
+            env.storage().persistent().extend_ttl(
+                &DataKey::Operation(op_id),
+                nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+                nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+            );
             panic_with_error!(env, ContractError::TimelockExpired);
         }
 
@@ -235,6 +245,11 @@ impl Timelock {
         env.storage()
             .persistent()
             .set(&DataKey::Operation(op_id), &op);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Operation(op_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         emit_event(
             env,
@@ -272,6 +287,11 @@ impl Timelock {
         env.storage()
             .persistent()
             .set(&DataKey::Operation(op_id), &op);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Operation(op_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         emit_event(
             env,
@@ -300,6 +320,11 @@ impl Timelock {
         env.storage()
             .persistent()
             .set(&DataKey::Operation(op_id), &op);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Operation(op_id),
+            nester_common::POSITION_TTL_THRESHOLD_LEDGERS,
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS,
+        );
 
         emit_event(
             env,

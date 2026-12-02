@@ -1264,6 +1264,7 @@ func TestLoadMainnetAutoMigrateGuard(t *testing.T) {
 			t.Setenv("STELLAR_ALLOCATION_STRATEGY_ADDRESS", "CBBBB")
 			t.Setenv("RUN_MIGRATIONS", tc.runMigr)
 			t.Setenv("ALLOW_MAINNET_AUTO_MIGRATE", tc.allowMainnt)
+			t.Setenv("STELLAR_MAINNET_VAULT_TVL_CAP", "10000")
 			chdir(t, t.TempDir())
 
 			_, err := Load()

@@ -25,9 +25,11 @@ soroban_sdk::contractmeta!(key = "name", val = "VaultTokenContract");
 soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, Env, String,
+    contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, BytesN, Env,
+    String,
 };
 
+use nester_access_control::{AccessControl, Role};
 use nester_common::ContractError;
 
 // ---------------------------------------------------------------------------
@@ -78,12 +80,22 @@ impl VaultTokenContract {
 
     /// Initialise the token.
     ///
+    /// * `admin` — receives `Role::Admin`; it can grant `Role::Upgrader`, which
+    ///   proposes timelocked upgrades (#1475). It cannot touch balances directly.
     /// * `vault` — the Vault contract address; the only caller allowed to mint
     ///   or burn shares via [`Self::mint_for_deposit`] / [`Self::burn_for_withdrawal`].
-    pub fn initialize(env: Env, vault: Address, name: String, symbol: String, decimals: u32) {
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        vault: Address,
+        name: String,
+        symbol: String,
+        decimals: u32,
+    ) {
         if env.storage().instance().has(&DataKey::Vault) {
             panic_with_error!(&env, ContractError::AlreadyInitialized);
         }
+        AccessControl::initialize(&env, &admin);
         // No vault.require_auth() here — vault isn't initialized yet when this is called.
         // Auth for vault-only operations is enforced in mint_for_deposit, burn_for_withdrawal, etc.
         env.storage().instance().set(&DataKey::Vault, &vault);
@@ -195,7 +207,8 @@ impl VaultTokenContract {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
         let assets_to_reduce = if total_supply > 0 && total_assets > 0 {
-            amount * total_assets / total_supply
+            checked_mul_div(amount, total_assets, total_supply)
+                .unwrap_or_else(|e| panic_with_error!(&env, e))
         } else {
             0
         };
@@ -212,7 +225,8 @@ impl VaultTokenContract {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
         let assets_to_reduce = if total_supply > 0 && total_assets > 0 {
-            amount * total_assets / total_supply
+            checked_mul_div(amount, total_assets, total_supply)
+                .unwrap_or_else(|e| panic_with_error!(&env, e))
         } else {
             0
         };
@@ -265,20 +279,23 @@ impl VaultTokenContract {
     /// Preview: underlying that `shares` would redeem for **right now**.
     /// Does not change state.
     pub fn amount_for_shares(env: Env, shares: i128) -> i128 {
-        amount_for_shares_math(shares, get_total_supply(&env), get_total_assets(&env))
+        try_amount_for_shares_math(shares, get_total_supply(&env), get_total_assets(&env))
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     /// Price per share. Uses 10,000,000 as the 1.0 unit denominator since decimals is 7.
     pub fn share_price(env: Env) -> i128 {
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        amount_for_shares_math(10_000_000, total_supply, total_assets)
+        try_amount_for_shares_math(10_000_000, total_supply, total_assets)
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     /// Calculates underlying asset value corresponding to the user's current token balance.
     pub fn underlying_balance(env: Env, user: Address) -> i128 {
         let balance = get_balance(&env, &user);
-        amount_for_shares_math(balance, get_total_supply(&env), get_total_assets(&env))
+        try_amount_for_shares_math(balance, get_total_supply(&env), get_total_assets(&env))
+            .unwrap_or_else(|e| panic_with_error!(&env, e))
     }
 
     // -----------------------------------------------------------------------
@@ -322,7 +339,8 @@ impl VaultTokenContract {
         require_vault(&env);
         let total_supply = get_total_supply(&env);
         let total_assets = get_total_assets(&env);
-        let amount = amount_for_shares_math(shares, total_supply, total_assets);
+        let amount = try_amount_for_shares_math(shares, total_supply, total_assets)
+            .unwrap_or_else(|e| panic_with_error!(&env, e));
         spend_balance(&env, &from, shares);
         set_total_supply(&env, total_supply - shares);
         set_total_assets(&env, total_assets - amount);
@@ -398,6 +416,60 @@ impl VaultTokenContract {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Roles and timelocked upgrade (#1475)
+    // -----------------------------------------------------------------------
+
+    pub fn grant_role(env: Env, grantor: Address, grantee: Address, role: Role) {
+        AccessControl::grant_role(&env, &grantor, &grantee, role);
+    }
+
+    pub fn revoke_role(env: Env, revoker: Address, target: Address, role: Role) {
+        AccessControl::revoke_role(&env, &revoker, &target, role);
+    }
+
+    pub fn transfer_admin(env: Env, current_admin: Address, new_admin: Address) {
+        AccessControl::transfer_admin(&env, &current_admin, &new_admin);
+    }
+
+    pub fn accept_admin(env: Env, new_admin: Address) {
+        AccessControl::accept_admin(&env, &new_admin);
+    }
+
+    pub fn has_role(env: Env, account: Address, role: Role) -> bool {
+        AccessControl::has_role(&env, &account, role)
+    }
+
+    /// Proposes a new WASM upgrade for the share token.
+    ///
+    /// Requires Upgrader role and enforces MIN_UPGRADE_DELAY_VAULT_TOKEN (48 hours).
+    pub fn propose_upgrade(env: Env, proposer: Address, new_wasm_hash: BytesN<32>, eta: u64) {
+        AccessControl::require_role(&env, &proposer, Role::Upgrader);
+        nester_common::Upgrade::propose_upgrade(
+            &env,
+            &proposer,
+            new_wasm_hash,
+            nester_common::MIN_UPGRADE_DELAY_VAULT_TOKEN,
+            eta,
+        );
+    }
+
+    /// Cancels a pending WASM upgrade. Requires Upgrader role.
+    pub fn cancel_upgrade(env: Env, canceller: Address) {
+        AccessControl::require_role(&env, &canceller, Role::Upgrader);
+        nester_common::Upgrade::cancel_upgrade(&env, &canceller);
+    }
+
+    /// Executes a matured WASM upgrade. Permissionless after the ETA.
+    pub fn execute_upgrade(env: Env, caller: Address, wasm_hash: BytesN<32>) {
+        nester_common::Upgrade::execute_upgrade(&env, &caller, wasm_hash);
+    }
+
+    /// Returns the pending upgrade, if any.
+    pub fn get_pending_upgrade(env: Env) -> Option<nester_common::PendingUpgrade> {
+        nester_common::Upgrade::get_pending_upgrade(&env)
+    }
+
     pub fn version(env: Env) -> soroban_sdk::String {
         soroban_sdk::String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
@@ -453,7 +525,7 @@ pub fn try_shares_for_deposit_math(
     } else if total_assets == 0 {
         Err(ContractError::InvalidOperation)
     } else {
-        Ok(amount * total_supply / total_assets)
+        checked_mul_div(amount, total_supply, total_assets)
     }
 }
 
@@ -467,11 +539,29 @@ pub fn shares_for_deposit_math(amount: i128, total_supply: i128, total_assets: i
 ///
 /// `floor(shares * total_assets / total_supply)`.
 pub fn amount_for_shares_math(shares: i128, total_supply: i128, total_assets: i128) -> i128 {
+    try_amount_for_shares_math(shares, total_supply, total_assets)
+        .expect("share conversion overflowed")
+}
+
+/// Fallible [`amount_for_shares_math`]: `ArithmeticOverflow` instead of a
+/// host trap when `shares * total_assets` exceeds i128 (#1478).
+pub fn try_amount_for_shares_math(
+    shares: i128,
+    total_supply: i128,
+    total_assets: i128,
+) -> Result<i128, ContractError> {
     if total_supply == 0 {
-        shares
+        Ok(shares)
     } else {
-        shares * total_assets / total_supply
+        checked_mul_div(shares, total_assets, total_supply)
     }
+}
+
+/// `floor(a * b / c)` with a typed error on overflow or division by zero.
+fn checked_mul_div(a: i128, b: i128, c: i128) -> Result<i128, ContractError> {
+    a.checked_mul(b)
+        .and_then(|product| product.checked_div(c))
+        .ok_or(ContractError::ArithmeticOverflow)
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +661,8 @@ fn spend_allowance(env: &Env, from: &Address, spender: &Address, amount: i128) {
     }
     let key = DataKey::Allowance(from.clone(), spender.clone());
     let existing: AllowanceValue = env.storage().persistent().get(&key).unwrap();
+    // ttl-check: skip — an allowance lives until its expiration_ledger (set in
+    // approve); spending it must not extend that lifetime.
     env.storage().persistent().set(
         &key,
         &AllowanceValue {

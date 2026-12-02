@@ -821,3 +821,124 @@ fn test_available_fees_reflects_undistributed_balance() {
     vault_receive(&env, &vault, &client, 1_000);
     assert_eq!(client.get_available_fees(), 1_000);
 }
+
+// ---------------------------------------------------------------------------
+// Timelocked upgrade (#1475)
+// ---------------------------------------------------------------------------
+
+mod upgrade {
+    use super::*;
+
+    const DELAY: u64 = nester_common::MIN_UPGRADE_DELAY_TREASURY;
+
+    fn set_time(env: &soroban_sdk::Env, t: u64) {
+        soroban_sdk::testutils::Ledger::set_timestamp(&env.ledger(), t);
+    }
+
+    fn new_address(env: &soroban_sdk::Env) -> soroban_sdk::Address {
+        <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(env)
+    }
+
+    #[test]
+    fn propose_upgrade_requires_upgrader_role() {
+        let (env, admin, _operator, _vault, _token, client) = setup();
+        let eta = env.ledger().timestamp() + DELAY;
+        let hash = soroban_sdk::BytesN::from_array(&env, &[7u8; 32]);
+
+        // Admin alone is not enough.
+        assert!(client.try_propose_upgrade(&admin, &hash, &eta).is_err());
+        let stranger = new_address(&env);
+        assert!(client.try_propose_upgrade(&stranger, &hash, &eta).is_err());
+        assert_eq!(client.get_pending_upgrade(), None);
+    }
+
+    #[test]
+    fn propose_and_execute_upgrade_after_delay() {
+        let (env, admin, _operator, _vault, _token, client) = setup();
+        let upgrader = new_address(&env);
+        client.grant_role(&admin, &upgrader, &nester_access_control::Role::Upgrader);
+        let hash = env
+            .deployer()
+            .upload_contract_wasm(soroban_sdk::Bytes::new(&env));
+        let eta = env.ledger().timestamp() + DELAY;
+
+        client.propose_upgrade(&upgrader, &hash, &eta);
+        let pending = client.get_pending_upgrade().unwrap();
+        assert_eq!(pending.wasm_hash, hash);
+        assert_eq!(pending.eta, eta);
+
+        set_time(&env, eta);
+        let relayer = new_address(&env);
+        assert!(client.try_execute_upgrade(&relayer, &hash).is_ok());
+    }
+
+    #[test]
+    fn execute_upgrade_before_eta_is_rejected() {
+        let (env, admin, _operator, _vault, _token, client) = setup();
+        let upgrader = new_address(&env);
+        client.grant_role(&admin, &upgrader, &nester_access_control::Role::Upgrader);
+        let hash = env
+            .deployer()
+            .upload_contract_wasm(soroban_sdk::Bytes::new(&env));
+        let now = env.ledger().timestamp();
+
+        assert!(
+            client
+                .try_propose_upgrade(&upgrader, &hash, &(now + DELAY - 1))
+                .is_err(),
+            "an ETA shorter than the minimum delay must be rejected"
+        );
+
+        client.propose_upgrade(&upgrader, &hash, &(now + DELAY));
+        set_time(&env, now + DELAY - 1);
+        assert!(
+            client.try_execute_upgrade(&upgrader, &hash).is_err(),
+            "execute_upgrade must reject before the ETA"
+        );
+        assert!(client.get_pending_upgrade().is_some());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Two-step admin transfer: the treasury holds protocol fees, so the deployer
+// key must be able to hand it to a multisig and lose access.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn admin_transfer_moves_treasury_control_to_successor() {
+    let (env, admin, _op, _vault, _token, client) = setup();
+    let successor = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let c = Address::generate(&env);
+
+    client.transfer_admin(&admin, &successor);
+    client.accept_admin(&successor);
+
+    client.set_recipients(&successor, &three_recipients(&env, &a, &b, &c));
+    assert!(client
+        .try_set_recipients(&admin, &three_recipients(&env, &a, &b, &c))
+        .is_err());
+}
+
+#[test]
+fn accept_admin_rejects_wrong_successor() {
+    let (env, admin, _op, _vault, _token, client) = setup();
+    let successor = Address::generate(&env);
+    let outsider = Address::generate(&env);
+
+    client.transfer_admin(&admin, &successor);
+
+    assert!(client.try_accept_admin(&outsider).is_err());
+    client.accept_admin(&successor);
+}
+
+#[test]
+fn accept_admin_requires_successor_signature() {
+    let (env, admin, _op, _vault, _token, client) = setup();
+    let successor = Address::generate(&env);
+    client.transfer_admin(&admin, &successor);
+
+    env.mock_auths(&[]);
+    assert!(client.try_accept_admin(&successor).is_err());
+}

@@ -40,13 +40,13 @@ describe("buildCsp", () => {
     const connect = buildConnectSrc(base);
     expect(connect).toContain("https://soroban-testnet.stellar.org");
     expect(connect).toContain("https://horizon-testnet.stellar.org");
-    expect(connect).not.toContain("https://soroban-rpc.mainnet.stellar.org");
+    expect(connect).not.toContain("https://mainnet.sorobanrpc.com");
     expect(connect).not.toContain("https://horizon.stellar.org");
   });
 
   it("limits connect-src to the mainnet hosts on a mainnet build", () => {
     const connect = buildConnectSrc({ ...base, networkPassphrase: MAINNET });
-    expect(connect).toContain("https://soroban-rpc.mainnet.stellar.org");
+    expect(connect).toContain("https://mainnet.sorobanrpc.com");
     expect(connect).toContain("https://horizon.stellar.org");
     expect(connect).not.toContain("https://soroban-testnet.stellar.org");
     expect(connect).not.toContain("https://friendbot.stellar.org");

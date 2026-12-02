@@ -7,13 +7,22 @@ import {
   nativeToScVal,
   scValToNative,
   Address,
+  xdr,
 } from "@stellar/stellar-sdk";
 
 import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
-import { readNetworkId } from "@/lib/storageKeys";
+import { describeDepositRejection } from "@/lib/stellar/contract-errors";
+import { assertNetworkMatchesBuild } from "@/lib/stellar/network-guard";
+import { readNetworkId, type NetworkId } from "@/lib/storageKeys";
 import { assertValidContractId, getContractId } from "@/lib/contracts";
 import { depositAmountToStroops } from "@/lib/decimal";
 import { applySlippage, resolveFreshQuote, type TimedQuote } from "@/lib/slippage";
+import {
+  getSubmittedTransactions,
+  hasAmbiguousTransaction,
+  recordSubmittedTransaction,
+  updateSubmittedTransactionStatus,
+} from "@/lib/stellar/transaction-history";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -29,7 +38,9 @@ import { applySlippage, resolveFreshQuote, type TimedQuote } from "@/lib/slippag
  */
 export const getCurrentNetwork = () => {
   const savedNetwork = readNetworkId();
-  return savedNetwork ? NETWORKS[savedNetwork] : DEFAULT_NETWORK;
+  if (savedNetwork === "mainnet") return NETWORKS.mainnet;
+  if (savedNetwork === "testnet") return NETWORKS.testnet;
+  return DEFAULT_NETWORK;
 };
 
 /**
@@ -37,6 +48,17 @@ export const getCurrentNetwork = () => {
  * mobile signers routinely need well over 30s, so keep this generous.
  */
 export const TX_TIMEOUT_SECONDS = 180;
+
+/**
+ * The network to build a transaction for. Throws NetworkNotAvailableError when the
+ * selected network is not the one this build's contract ids belong to, so the
+ * money path never signs for one network against contracts on another.
+ */
+export const getTransactionNetwork = () => {
+  const network = getCurrentNetwork();
+  assertNetworkMatchesBuild(network);
+  return network;
+};
 
 // Contract addresses come from lib/contracts.ts, which validates them and
 // never substitutes "" for a missing value (#1094). These resolve to null when
@@ -180,6 +202,25 @@ export class TransactionExpiredError extends Error {
   }
 }
 
+export class AmbiguousTransactionError extends Error {
+  constructor(
+    public readonly txHash: string,
+    public readonly explorerUrl: string
+  ) {
+    super(
+      `A previous transaction is still awaiting confirmation. Check ${txHash} on the explorer before retrying.`
+    );
+    this.name = "AmbiguousTransactionError";
+  }
+}
+
+export class TransactionAlreadyResolvedError extends Error {
+  constructor(public readonly txHash: string, public readonly status: string) {
+    super(`Transaction ${txHash} is already ${status}. Create a new transaction before retrying.`);
+    this.name = "TransactionAlreadyResolvedError";
+  }
+}
+
 // ── Soroban RPC client ────────────────────────────────────────────────────────
 
 function getServer(rpcUrl: string): SorobanRpc.Server {
@@ -236,7 +277,7 @@ export async function previewDeposit(params: DepositQuoteParams): Promise<{
 }> {
   try {
     const { walletAddress, contractId, amount: rawAmount } = params;
-    const network = getCurrentNetwork();
+    const network = getTransactionNetwork();
     const server = getServer(network.rpcUrl);
     const account = await server.getAccount(walletAddress);
 
@@ -267,6 +308,230 @@ export async function previewDeposit(params: DepositQuoteParams): Promise<{
       sharesExpected: BigInt(0),
       available: false,
       error: err instanceof Error ? err.message : "Deposit preview unavailable",
+    };
+  }
+}
+
+export interface WithdrawalFeePreviewParams {
+  walletAddress: string;
+  contractId: string;
+  shares: number | bigint;
+}
+
+export interface WithdrawalFeePreviewResult {
+  grossAssetValue: number;
+  managementFeeDeducted: number;
+  performanceFeeDeducted: number;
+  earlyWithdrawalFeeDeducted: number;
+  netAmountReceived: number;
+  available: boolean;
+  error?: string;
+}
+
+/**
+ * Preview exact withdrawal fees and net amount received by simulating the
+ * vault contract's `withdrawal_fee_preview(user, shares)`.
+ */
+export async function previewWithdrawalFee(
+  params: WithdrawalFeePreviewParams
+): Promise<WithdrawalFeePreviewResult> {
+  try {
+    const { walletAddress, contractId, shares: rawShares } = params;
+    const network = getCurrentNetwork();
+    const server = getServer(network.rpcUrl);
+    const account = await server.getAccount(walletAddress);
+
+    const sharesStroops =
+      typeof rawShares === "bigint"
+        ? rawShares
+        : BigInt(Math.round(Number(rawShares) * 10_000_000));
+
+    const contract = new Contract(assertValidContractId(contractId, "vault contract"));
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "withdrawal_fee_preview",
+          new Address(walletAddress).toScVal(),
+          nativeToScVal(sharesStroops, { type: "i128" })
+        )
+      )
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(sim)) {
+      throw new TransactionFailedError(
+        (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
+      );
+    }
+    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+    if (!result) {
+      return {
+        grossAssetValue: 0,
+        managementFeeDeducted: 0,
+        performanceFeeDeducted: 0,
+        earlyWithdrawalFeeDeducted: 0,
+        netAmountReceived: 0,
+        available: false,
+        error: "Withdrawal fee preview unavailable",
+      };
+    }
+
+    const raw = scValToNative(result.retval) as Record<string, bigint | number>;
+    const grossStroops = BigInt(raw.gross_asset_value ?? 0);
+    if (sharesStroops > BigInt(0) && grossStroops === BigInt(0)) {
+      return {
+        grossAssetValue: 0,
+        managementFeeDeducted: 0,
+        performanceFeeDeducted: 0,
+        earlyWithdrawalFeeDeducted: 0,
+        netAmountReceived: 0,
+        available: false,
+        error: "Withdrawal fee preview unavailable",
+      };
+    }
+
+    return {
+      grossAssetValue: stroopsToXlm(grossStroops),
+      managementFeeDeducted: stroopsToXlm(BigInt(raw.management_fee_deducted ?? 0)),
+      performanceFeeDeducted: stroopsToXlm(BigInt(raw.performance_fee_deducted ?? 0)),
+      earlyWithdrawalFeeDeducted: stroopsToXlm(BigInt(raw.early_withdrawal_fee_deducted ?? 0)),
+      netAmountReceived: stroopsToXlm(BigInt(raw.net_amount_received ?? 0)),
+      available: true,
+    };
+  } catch (err) {
+    return {
+      grossAssetValue: 0,
+      managementFeeDeducted: 0,
+      performanceFeeDeducted: 0,
+      earlyWithdrawalFeeDeducted: 0,
+      netAmountReceived: 0,
+      available: false,
+      error: err instanceof Error ? err.message : "Withdrawal fee preview unavailable",
+    };
+  }
+}
+
+export interface FeeSchedulePreviewParams {
+  walletAddress: string;
+  contractId: string;
+}
+
+export interface FeeSchedulePreviewResult {
+  tenureSecs: number;
+  currentExitFeeBps: number;
+  currentPerformanceFeeBps: number;
+  nextBoundarySecs: number | null;
+  nextBoundaryExitFeeBps: number;
+  nextBoundaryPerfFeeBps: number;
+  available: boolean;
+  error?: string;
+}
+
+/**
+ * Read the vault's configured exit-fee tiers (`get_fee_tiers(Exit)`).
+ * Returns null when they cannot be read, so callers fall back to defaults.
+ */
+export async function fetchExitFeeTiers(params: {
+  walletAddress: string;
+  contractId: string;
+}): Promise<{ thresholdSecs: number; rateBps: number }[] | null> {
+  try {
+    const network = getCurrentNetwork();
+    const server = getServer(network.rpcUrl);
+    const account = await server.getAccount(params.walletAddress);
+    const contract = new Contract(assertValidContractId(params.contractId, "vault contract"));
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(contract.call("get_fee_tiers", xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Exit")])))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(sim)) return null;
+    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+    if (!result) return null;
+    const raw = scValToNative(result.retval) as { threshold: bigint | number; rate_bps: number }[];
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    return raw.map((tier) => ({ thresholdSecs: Number(tier.threshold), rateBps: Number(tier.rate_bps) }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Preview a user's current fee tier and next lower tier boundary by simulating
+ * the vault contract's `fee_schedule_preview(user)`.
+ */
+export async function previewFeeSchedule(
+  params: FeeSchedulePreviewParams
+): Promise<FeeSchedulePreviewResult> {
+  try {
+    const { walletAddress, contractId } = params;
+    const network = getCurrentNetwork();
+    const server = getServer(network.rpcUrl);
+    const account = await server.getAccount(walletAddress);
+
+    const contract = new Contract(assertValidContractId(contractId, "vault contract"));
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(
+        contract.call("fee_schedule_preview", new Address(walletAddress).toScVal())
+      )
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(sim)) {
+      throw new TransactionFailedError(
+        (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
+      );
+    }
+    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+    if (!result) {
+      return {
+        tenureSecs: 0,
+        currentExitFeeBps: 0,
+        currentPerformanceFeeBps: 0,
+        nextBoundarySecs: null,
+        nextBoundaryExitFeeBps: 0,
+        nextBoundaryPerfFeeBps: 0,
+        available: false,
+        error: "Fee schedule preview unavailable",
+      };
+    }
+
+    const raw = scValToNative(result.retval) as Record<string, bigint | number | null | undefined>;
+    const nextBoundary =
+      raw.next_boundary_secs !== null && raw.next_boundary_secs !== undefined
+        ? Number(raw.next_boundary_secs)
+        : null;
+
+    return {
+      tenureSecs: Number(raw.tenure_secs ?? 0),
+      currentExitFeeBps: Number(raw.current_exit_fee_bps ?? 0),
+      currentPerformanceFeeBps: Number(raw.current_performance_fee_bps ?? 0),
+      nextBoundarySecs: nextBoundary,
+      nextBoundaryExitFeeBps: Number(raw.next_boundary_exit_fee_bps ?? 0),
+      nextBoundaryPerfFeeBps: Number(raw.next_boundary_perf_fee_bps ?? 0),
+      available: true,
+    };
+  } catch (err) {
+    return {
+      tenureSecs: 0,
+      currentExitFeeBps: 0,
+      currentPerformanceFeeBps: 0,
+      nextBoundarySecs: null,
+      nextBoundaryExitFeeBps: 0,
+      nextBoundaryPerfFeeBps: 0,
+      available: false,
+      error: err instanceof Error ? err.message : "Fee schedule preview unavailable",
     };
   }
 }
@@ -304,7 +569,7 @@ export async function buildDepositTransaction(
   params: DepositParams
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, amount: rawAmount, minSharesOut } = params;
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
@@ -332,9 +597,8 @@ export async function buildDepositTransaction(
   const sim = await server.simulateTransaction(tx);
 
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new TransactionFailedError(
-      (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
-    );
+    const rawReason = (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error;
+    throw new TransactionFailedError(describeDepositRejection(rawReason) ?? rawReason);
   }
 
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
@@ -352,7 +616,7 @@ export async function buildWithdrawTransaction(
   params: WithdrawParams
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, shares: rawShares, minAssetsOut: rawMinAssets = 0 } = params;
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
@@ -472,7 +736,7 @@ export async function signTransaction(txXdr: string): Promise<string> {
     throw new WalletDisconnectedError();
   }
 
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
 
   // Confirm the wallet is still connected (#1099). A locked, closed, or
   // switched-account wallet surfaces as getAddress() throwing, so a failure
@@ -541,6 +805,32 @@ export async function signTransaction(txXdr: string): Promise<string> {
 
 const POLL_INTERVAL_MS = 2_000;
 const MAX_POLL_ATTEMPTS = 15; // 30 seconds total
+const submissionLocks = new Map<string, Promise<void>>();
+
+async function withSubmissionAdmissionLock<T>(
+  walletAddress: string,
+  networkId: NetworkId,
+  callback: () => Promise<T>
+): Promise<T> {
+  const lockName = `nester-transaction-admission:${networkId}:${walletAddress}`;
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(lockName, callback);
+  }
+
+  const previous = submissionLocks.get(lockName) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  submissionLocks.set(lockName, current);
+  await previous;
+  try {
+    return await callback();
+  } finally {
+    release();
+    if (submissionLocks.get(lockName) === current) submissionLocks.delete(lockName);
+  }
+}
 
 /**
  * Submit a signed transaction to the Soroban RPC and poll until it is
@@ -552,23 +842,58 @@ const MAX_POLL_ATTEMPTS = 15; // 30 seconds total
 export async function submitTransaction(
   signedXdr: string
 ): Promise<TransactionReceipt> {
-  const network = getCurrentNetwork();
+  const network = getTransactionNetwork();
   const server = getServer(network.rpcUrl);
 
   // Re-parse from signed XDR so we have a Transaction object to submit
   const tx = new Transaction(signedXdr, network.networkPassphrase);
+  const txHash = tx.hash().toString("hex");
+  const walletAddress = tx.source;
+  const existing = await withSubmissionAdmissionLock(walletAddress, network.id, async () => {
+    const unresolved = await refreshPendingSubmissions(walletAddress, network.id, server);
+    if (hasAmbiguousTransaction(unresolved)) {
+      const pending = unresolved.find((record) => record.status === "pending");
+      if (pending) {
+        throw new AmbiguousTransactionError(
+          pending.txHash,
+          `${network.explorerUrl}/tx/${pending.txHash}`
+        );
+      }
+    }
+
+    const alreadyRecorded = getSubmittedTransactions(walletAddress, network.id).find(
+      (record) => record.txHash === txHash
+    );
+    if (alreadyRecorded) return alreadyRecorded;
+
+    const latestLedger = await server.getLatestLedger();
+    const submissionLedger = parseRpcInteger(latestLedger.sequence);
+    if (submissionLedger === null || submissionLedger === 0) {
+      throw new Error("Unable to establish a safe pre-submission RPC ledger boundary.");
+    }
+
+    recordSubmittedTransaction(walletAddress, network.id, {
+      txHash,
+      minTime: tx.timeBounds ? Number(tx.timeBounds.minTime) : null,
+      maxTime: tx.timeBounds ? Number(tx.timeBounds.maxTime) : null,
+      submissionLedger,
+    });
+    return null;
+  });
+  if (existing) throw new TransactionAlreadyResolvedError(txHash, existing.status);
+
   const sendResult = await server.sendTransaction(tx);
 
   if (sendResult.status === "ERROR") {
     if (isTxTooLate(sendResult.errorResult)) {
+      updateSubmittedTransactionStatus(walletAddress, network.id, txHash, "archived");
       throw new TransactionExpiredError();
     }
+    updateSubmittedTransactionStatus(walletAddress, network.id, txHash, "failed");
     throw new TransactionFailedError(
       sendResult.errorResult?.toXDR("base64") ?? "unknown error"
     );
   }
-
-  const txHash = sendResult.hash;
 
   // Poll for confirmation
   for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
@@ -577,6 +902,7 @@ export async function submitTransaction(
     const getResult = await server.getTransaction(txHash);
 
     if (getResult.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+      updateSubmittedTransactionStatus(walletAddress, network.id, txHash, "confirmed");
       return {
         txHash,
         explorerUrl: `${network.explorerUrl}/tx/${txHash}`,
@@ -585,6 +911,7 @@ export async function submitTransaction(
     }
 
     if (getResult.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
+      updateSubmittedTransactionStatus(walletAddress, network.id, txHash, "failed");
       throw new TransactionFailedError(
         getResult.resultMetaXdr?.toXDR("base64") ?? "on-chain execution failed"
       );
@@ -594,6 +921,68 @@ export async function submitTransaction(
   }
 
   throw new TransactionTimeoutError();
+}
+
+export async function refreshSubmittedTransactions(
+  walletAddress: string,
+  networkId: NetworkId = getCurrentNetwork().id
+) {
+  const network = networkId === "mainnet" ? NETWORKS.mainnet : NETWORKS.testnet;
+  const server = getServer(network.rpcUrl);
+  return refreshPendingSubmissions(walletAddress, networkId, server);
+}
+
+function parseRpcInteger(value: unknown): number | null {
+  if (typeof value === "string" && !/^\d+$/.test(value)) return null;
+  const parsed = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+async function refreshPendingSubmissions(
+  walletAddress: string,
+  networkId: NetworkId,
+  server: SorobanRpc.Server
+) {
+  const records = getSubmittedTransactions(walletAddress, networkId);
+  for (const record of records) {
+    if (record.status !== "pending") continue;
+    const result = await server.getTransaction(record.txHash);
+    if (result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+      updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "confirmed");
+    } else if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
+      updateSubmittedTransactionStatus(walletAddress, networkId, record.txHash, "failed");
+    } else if (result.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const latestLedgerCloseTime = parseRpcInteger(result.latestLedgerCloseTime);
+      const oldestLedgerCloseTime = parseRpcInteger(result.oldestLedgerCloseTime);
+      const oldestLedger = parseRpcInteger(result.oldestLedger);
+      const hasSubmissionLedgerCoverage =
+        record.submissionLedger !== null &&
+        record.submissionLedger !== undefined &&
+        oldestLedger !== null &&
+        oldestLedger <= record.submissionLedger;
+      const hasBoundedTimeCoverage =
+        record.minTime !== null &&
+        record.minTime > 0 &&
+        oldestLedgerCloseTime !== null &&
+        oldestLedgerCloseTime <= record.minTime;
+      if (
+        record.maxTime !== null &&
+        record.maxTime !== 0 &&
+        latestLedgerCloseTime !== null &&
+        latestLedgerCloseTime > record.maxTime &&
+        (hasSubmissionLedgerCoverage || hasBoundedTimeCoverage)
+      ) {
+        updateSubmittedTransactionStatus(
+          walletAddress,
+          networkId,
+          record.txHash,
+          "archived",
+          latestLedgerCloseTime * 1000
+        );
+      }
+    }
+  }
+  return getSubmittedTransactions(walletAddress, networkId);
 }
 
 // ── High-level vault flows ───────────────────────────────────────────────────
