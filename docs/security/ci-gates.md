@@ -326,3 +326,25 @@ db.query(query, [userId]);
 **Fails when:** Static analysis detects potential security issues across Go or TypeScript.
 
 **Example:** SQL injection pattern, path traversal, or unsafe deserialization → CodeQL detects → CI fails.
+
+## Code owner review on the money path (#1533)
+
+`.github/CODEOWNERS` assigns `packages/contracts/`, `apps/api/internal/signing/`, `apps/api/cmd/signer/`,
+`apps/dapp/frontend/lib/stellar/`, `.github/workflows/` and CODEOWNERS itself to `@0xDeon` and the
+`@Suncrest-Labs/maintainers` team. GitHub counts a code owner review as satisfied by any one listed owner, so
+two-person review is enforced by branch protection, not by CODEOWNERS alone.
+
+Required settings on `dev` and `main` (recorded here; set under Settings > Branches):
+
+| Setting                                  | Value |
+| ---------------------------------------- | ----- |
+| Require a pull request before merging    | on    |
+| Required approving reviews               | 2     |
+| Require review from Code Owners          | on    |
+| Dismiss stale pull request approvals     | on    |
+| Require approval of the most recent push | on    |
+| Do not allow bypassing the above         | on    |
+
+Open items for a repo admin: confirm the `@Suncrest-Labs/maintainers` team exists with write access and contains both
+maintainers, apply the settings above, and open a test PR touching `packages/contracts/` to confirm GitHub shows two
+required reviewers. That evidence is not recorded yet.
