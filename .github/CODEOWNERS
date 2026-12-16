@@ -1,1 +1,11 @@
+# Default owner.
 * @0xDeon
+
+# Money path: changes need review from both maintainers (see docs/security/ci-gates.md).
+# Last matching pattern wins, so each path repeats both owners.
+/packages/contracts/                  @0xDeon @Suncrest-Labs/maintainers
+/apps/api/internal/signing/           @0xDeon @Suncrest-Labs/maintainers
+/apps/api/cmd/signer/                 @0xDeon @Suncrest-Labs/maintainers
+/apps/dapp/frontend/lib/stellar/      @0xDeon @Suncrest-Labs/maintainers
+/.github/workflows/                   @0xDeon @Suncrest-Labs/maintainers
+/.github/CODEOWNERS                   @0xDeon @Suncrest-Labs/maintainers
