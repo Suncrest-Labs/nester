@@ -42,6 +42,11 @@ This document defines the strict, mandatory checklist required for the Nester ma
   - Terms of Service, Privacy Policy, and disclaimer documentation finalized and published on the website.
   - Compliance, regulatory, and token-structure reviews completed by legal counsel for target jurisdictions.
 
+- [ ] **7. Funded Bug Bounty Live**
+  - A funded bug bounty (Immunefi or self-hosted) covers the launch contract set and the API money path, per [`docs/security/bug-bounty.md`](security/bug-bounty.md).
+  - The reward pool is funded, severity tiers have committed USD ranges, and payouts are capped at a percentage of the affected vault's TVL.
+  - `apps/website/src/app/security/bug-bounty.ts` has `status: "live"` and the programme is published on the website `/security` page.
+
 ---
 
 ## Go / No-Go Decision Sign-off
