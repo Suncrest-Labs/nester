@@ -1,5 +1,6 @@
 import { Container } from "@/components/container";
 import type { Metadata } from "next";
+import { bugBounty, formatTierRange } from "./bug-bounty";
 
 export const metadata: Metadata = {
   title: "Security & Audit | Nester",
@@ -12,6 +13,7 @@ const THREAT_MODEL_URL = `${REPO_URL}/blob/main/AUDIT_THREAT_MODEL.md`;
 const SECURITY_POLICY_URL = `${REPO_URL}/blob/main/SECURITY.md`;
 const REPORT_VULN_URL = `${REPO_URL}/security/advisories/new`;
 const SECURITY_EMAIL = "security@nester.dev";
+const BOUNTY_RULES_URL = `${REPO_URL}/blob/main/docs/security/bug-bounty.md`;
 
 // Contracts submitted for external review. Keep in sync with the audit package
 // and AUDIT_THREAT_MODEL.md.
@@ -123,6 +125,129 @@ export default function SecurityPage() {
           </section>
         </div>
 
+        {/* Funded Bug Bounty (#1536) — driven by ./bug-bounty.ts */}
+        <section
+          id="funded-bug-bounty"
+          className="mt-6 rounded-3xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm md:p-8"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-lg font-medium text-white">Funded Bug Bounty</h2>
+            {bugBounty.status === "live" ? (
+              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/40 bg-emerald-300/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" aria-hidden="true" />
+                Live
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2 rounded-full border border-amber-300/40 bg-amber-300/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-amber-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-hidden="true" />
+                Pending funding
+              </span>
+            )}
+          </div>
+
+          {bugBounty.status === "live" ? (
+            <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-200">
+              Nester runs a funded bug bounty
+              {bugBounty.fundedPoolUsd !== null && (
+                <>
+                  {" "}
+                  with a reward pool of{" "}
+                  <strong className="font-semibold text-white">
+                    ${bugBounty.fundedPoolUsd.toLocaleString("en-US")}
+                  </strong>
+                </>
+              )}
+              {bugBounty.platform && (
+                <>
+                  {" "}
+                  on{" "}
+                  <a
+                    href={bugBounty.platform.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-emerald-300 hover:text-emerald-200"
+                  >
+                    {bugBounty.platform.name}
+                  </a>
+                </>
+              )}
+              . Rewards scale with the funds at risk.
+            </p>
+          ) : (
+            <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-200">
+              <strong className="font-semibold text-white">Pending funding</strong> — a funded
+              bounty covering the launch contracts and the API money path will be live{" "}
+              <strong className="font-semibold text-white">before mainnet deposits open</strong>.
+              Until then, report issues through the responsible-disclosure channels below; valid
+              reports submitted now remain eligible under the tiers below once the programme is
+              funded.
+            </p>
+          )}
+
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-300">
+            Every payout is capped at{" "}
+            <strong className="font-semibold text-white">
+              {bugBounty.tvlCapPercent}% of the affected vault&apos;s TVL
+            </strong>{" "}
+            at the time of the report, so rewards stay proportional to the funds actually at risk.
+          </p>
+
+          <div className="mt-6 overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-left text-sm text-slate-300">
+              <thead className="text-xs uppercase tracking-wide text-slate-400">
+                <tr>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Severity</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Impact</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Reward</th>
+                  <th scope="col" className="py-2 font-semibold">Range</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bugBounty.tiers.map((tier) => (
+                  <tr key={tier.severity} className="border-t border-white/5 align-top">
+                    <td className="py-3 pr-4 font-semibold text-white">{tier.severity}</td>
+                    <td className="py-3 pr-4 leading-6">{tier.impact}</td>
+                    <td className="py-3 pr-4">{tier.reward}</td>
+                    <td className="py-3 font-mono text-xs">{formatTierRange(tier)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">In scope</h3>
+              <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
+                {bugBounty.contractsInScope.map((item) => (
+                  <li key={item} className="font-mono">• contract: {item}</li>
+                ))}
+                {bugBounty.apiInScope.map((item) => (
+                  <li key={item} className="font-mono">• {item}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-white">Out of scope</h3>
+              <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
+                {bugBounty.outOfScope.map((item) => (
+                  <li key={item}>• {item}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <a
+            href={BOUNTY_RULES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-300 transition-colors hover:text-emerald-200"
+          >
+            Read the full bounty rules
+            <span aria-hidden="true">↗</span>
+          </a>
+        </section>
+
         {/* Bug Bounty / Responsible Disclosure */}
         <section
           id="bug-bounty"
@@ -172,8 +297,8 @@ export default function SecurityPage() {
             <li>• We acknowledge reports within 48 hours and keep you updated through triage.</li>
             <li>• Safe harbor: we won&apos;t pursue legal action against good-faith research.</li>
             <li>
-              • Recognition: valid reports are credited in our Hall of Fame. We do not currently
-              run a paid bounty, but we publicly recognize every valid report.
+              • Recognition: valid reports are credited in our Hall of Fame. Paid rewards follow
+              the funded bug bounty tiers above.
             </li>
           </ul>
 

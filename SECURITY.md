@@ -303,7 +303,11 @@ Nester commits to not pursuing legal action against security researchers who:
 We maintain a Hall of Fame for researchers who responsibly disclose valid security issues. Credit will be given in the relevant release notes and security advisory unless you prefer to remain anonymous.
 
 
-We do not currently operate a paid bug bounty program, but we appreciate and publicly recognize all valid reports.
+## Bug Bounty (#1536)
+
+A funded bug bounty covering the launch contract set and the API money path will be live **before mainnet deposits open**. Rewards scale with funds at risk and are capped at a percentage of the affected vault's TVL. Scope, severity tiers and rules are in [`docs/security/bug-bounty.md`](docs/security/bug-bounty.md) and on the website `/security` page.
+
+**Current status: pending funding.** Until the programme is live, report through the channels above; valid reports submitted now remain eligible under the published tiers.
 
 ---
 
