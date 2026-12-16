@@ -5,6 +5,12 @@ set -euo pipefail
 # Usage: scripts/db-restore.sh <path-to-backup.dump> [target DSN]
 
 BACKUP_FILE="${1:-}"
+# An explicitly passed but empty target (e.g. an unset "$SCRATCH_DATABASE_DSN")
+# must never fall back to DATABASE_DSN: this restore runs --clean --if-exists.
+if [ "$#" -ge 2 ] && [ -z "$2" ]; then
+  echo "[-] ERROR: target DSN argument is empty; refusing to fall back to DATABASE_DSN." >&2
+  exit 1
+fi
 TARGET_DSN="${2:-${DATABASE_DSN:-postgres://nester:nester_dev_password@localhost:5432/nester_dev?sslmode=disable}}"
 
 if [ -z "$BACKUP_FILE" ] || [ ! -f "$BACKUP_FILE" ]; then

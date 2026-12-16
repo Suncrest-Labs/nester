@@ -514,8 +514,9 @@ fn regression_collect_fees_with_exhausted_reserves_does_not_panic() {
     // The report vests linearly over 24h (issue #803's default); advance
     // past that window so the withdrawals below see real yield-backed
     // value and accrue a performance fee, matching this test's premise.
+    let vesting = h.vault().get_yield_vesting_period();
     h.env.ledger().with_mut(|l| {
-        l.timestamp += h.vault().get_yield_vesting_period() + 1;
+        l.timestamp += vesting + 1;
     });
 
     let first_balance = h.token().balance(&users[1]);
@@ -593,8 +594,9 @@ fn regression_1029_harvest_pays_treasury_correctly() {
     // The report vests linearly over 24h (issue #803's default); advance
     // past that window so harvest below sees the full amount, matching this
     // test's "treasury receives the full reported fee" premise.
+    let vesting = h.vault().get_yield_vesting_period();
     h.env.ledger().with_mut(|l| {
-        l.timestamp += h.vault().get_yield_vesting_period() + 1;
+        l.timestamp += vesting + 1;
     });
 
     // Get treasury address from fee config

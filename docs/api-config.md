@@ -9,7 +9,7 @@ Every environment variable read by `apps/api/internal/config` at startup. Regene
 - **Mainnet**: constraints enforced at startup, and defaults that are unsafe or must be set deliberately on mainnet.
 - Values are read from the process environment first, then a local `.env`. Empty values count as unset.
 
-152 variables: 5 always required, 8 secret.
+159 variables: 5 always required, 8 secret.
 
 | Name | Type | Default | Required | Secret | Mainnet |
 | --- | --- | --- | --- | --- | --- |
@@ -162,6 +162,13 @@ Every environment variable read by `apps/api/internal/config` at startup. Regene
 | `RPC_RETRY_BASE_DELAY` | duration | `100ms` | no | no | — |
 | `RPC_RETRY_MAX_DELAY` | duration | `2s` | no | no | — |
 | `RPC_RETRY_BUDGET` | duration | `12s` | no | no | — |
+| `RPC_BUDGET_ENABLED` | bool | `true` | no | no | — |
+| `RPC_BUDGET_SOROBAN_RPS` | float | `50` | no | no | — |
+| `RPC_BUDGET_SOROBAN_BURST` | float | `100` | no | no | — |
+| `RPC_BUDGET_HORIZON_RPS` | float | `50` | no | no | — |
+| `RPC_BUDGET_HORIZON_BURST` | float | `100` | no | no | — |
+| `RPC_BUDGET_HIGH_RESERVE` | float | `0.25` | no | no | — |
+| `RPC_BUDGET_LOW_THRESHOLD` | float | `0.5` | no | no | — |
 | `ACCOUNT_CIPHER_FINGERPRINT_KEY` | string | _none_ | if ACCOUNT_CIPHER_KEYS has no `v1` key | **yes** | Rotation-independent pepper for the blind index; changing it duplicates accounts. |
 | `ACCOUNT_CIPHER_ACTIVE_KEY` | string | _none_ | if ACCOUNT_CIPHER_KEYS is set | no | Must name a version listed in ACCOUNT_CIPHER_KEYS. |
 | `ACCOUNT_CIPHER_KEYS` | list | _none_ | no | **yes** | Comma-separated `version:base64key` pairs; versions are at most 32 characters. Takes precedence over BANK_ACCOUNT_ENCRYPTION_KEY. |

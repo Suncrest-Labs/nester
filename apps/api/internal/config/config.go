@@ -17,6 +17,7 @@ import (
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/caps"
 	"github.com/suncrestlabs/nester/apps/api/internal/freshness"
 	"github.com/suncrestlabs/nester/apps/api/internal/retry"
+	"github.com/suncrestlabs/nester/apps/api/internal/rpcbudget"
 )
 
 // defaultDevJWTSecret is the placeholder value shipped in .env.example. It is long
@@ -80,6 +81,7 @@ type Config struct {
 	indexer                IndexerConfig
 	circuitBreaker         CircuitBreakerConfig
 	rpcRetry               RPCRetryConfig
+	rpcBudget              RPCBudgetConfig
 	launchCaps             LaunchCapsConfig
 
 	// protocolTVLAnomalyDropPct is the single-interval TVL drop (percent)
@@ -151,6 +153,40 @@ type RPCRetryConfig struct {
 	maxDelay    time.Duration
 	budget      time.Duration
 }
+
+// RPCBudgetConfig holds per-provider outbound RPC token-bucket settings and
+// priority-class reserve thresholds.
+type RPCBudgetConfig struct {
+	enabled      bool
+	sorobanRPS   float64
+	sorobanBurst float64
+	horizonRPS   float64
+	horizonBurst float64
+	highReserve  float64
+	lowThreshold float64
+}
+
+func (c RPCBudgetConfig) Enabled() bool { return c.enabled }
+
+func (c RPCBudgetConfig) SorobanRPCPolicy() rpcbudget.Config {
+	return rpcbudget.Config{
+		RefillRate:   c.sorobanRPS,
+		Burst:        c.sorobanBurst,
+		HighReserve:  c.highReserve,
+		LowThreshold: c.lowThreshold,
+	}
+}
+
+func (c RPCBudgetConfig) HorizonPolicy() rpcbudget.Config {
+	return rpcbudget.Config{
+		RefillRate:   c.horizonRPS,
+		Burst:        c.horizonBurst,
+		HighReserve:  c.highReserve,
+		LowThreshold: c.lowThreshold,
+	}
+}
+
+func (c *Config) RPCBudget() RPCBudgetConfig { return c.rpcBudget }
 
 // IndexerConfig holds the event indexer's freshness contract (nester#1088).
 //
@@ -274,8 +310,8 @@ type LaunchCapsConfig struct {
 }
 
 func (l LaunchCapsConfig) PerUserDepositCap() string { return l.perUserDepositCap }
-func (l LaunchCapsConfig) GlobalTVLCap() string       { return l.globalTVLCap }
-func (l LaunchCapsConfig) WarnThresholdsPct() []int   { return l.warnThresholdsPct }
+func (l LaunchCapsConfig) GlobalTVLCap() string      { return l.globalTVLCap }
+func (l LaunchCapsConfig) WarnThresholdsPct() []int  { return l.warnThresholdsPct }
 
 // validateWarnThresholdsPct enforces LAUNCH_CAP_WARN_THRESHOLDS_PCT's
 // contract: every threshold must be a percentage in (0, 100], and the list
@@ -708,6 +744,15 @@ func loadFrom(loader *envLoader) (*Config, error) {
 			maxDelay:    loader.durationDefault("RPC_RETRY_MAX_DELAY", retry.DefaultMaxDelay),
 			budget:      loader.durationDefault("RPC_RETRY_BUDGET", retry.DefaultBudget),
 		},
+		rpcBudget: RPCBudgetConfig{
+			enabled:      loader.boolDefault("RPC_BUDGET_ENABLED", true),
+			sorobanRPS:   loader.floatDefault("RPC_BUDGET_SOROBAN_RPS", rpcbudget.DefaultRefillRate),
+			sorobanBurst: loader.floatDefault("RPC_BUDGET_SOROBAN_BURST", rpcbudget.DefaultBurst),
+			horizonRPS:   loader.floatDefault("RPC_BUDGET_HORIZON_RPS", rpcbudget.DefaultRefillRate),
+			horizonBurst: loader.floatDefault("RPC_BUDGET_HORIZON_BURST", rpcbudget.DefaultBurst),
+			highReserve:  loader.floatDefault("RPC_BUDGET_HIGH_RESERVE", rpcbudget.DefaultHighReserve),
+			lowThreshold: loader.floatDefault("RPC_BUDGET_LOW_THRESHOLD", rpcbudget.DefaultLowThreshold),
+		},
 	}
 
 	if cfg.bankAccountCipherKey == "" && environment == "development" {
@@ -1078,11 +1123,11 @@ type CanaryConfig struct {
 	latencyThreshold time.Duration
 }
 
-func (c Config) Canary() CanaryConfig                { return c.canary }
-func (n CanaryConfig) Enabled() bool                 { return n.enabled }
-func (n CanaryConfig) Interval() time.Duration       { return n.interval }
-func (n CanaryConfig) VaultID() uuid.UUID            { return n.vaultID }
-func (n CanaryConfig) Amount() string                { return n.amount }
+func (c Config) Canary() CanaryConfig                  { return c.canary }
+func (n CanaryConfig) Enabled() bool                   { return n.enabled }
+func (n CanaryConfig) Interval() time.Duration         { return n.interval }
+func (n CanaryConfig) VaultID() uuid.UUID              { return n.vaultID }
+func (n CanaryConfig) Amount() string                  { return n.amount }
 func (n CanaryConfig) LatencyThreshold() time.Duration { return n.latencyThreshold }
 
 // RebalancerConfig governs the automated vault rebalance-decision loop
@@ -1465,6 +1510,15 @@ func (c *Config) validate(loader *envLoader) {
 		loader.addError("RPC_RETRY_* configuration is invalid: " + err.Error())
 	}
 
+	if c.rpcBudget.enabled {
+		if err := c.rpcBudget.SorobanRPCPolicy().Validate(); err != nil {
+			loader.addError("RPC_BUDGET_SOROBAN_* configuration is invalid: " + err.Error())
+		}
+		if err := c.rpcBudget.HorizonPolicy().Validate(); err != nil {
+			loader.addError("RPC_BUDGET_HORIZON_* configuration is invalid: " + err.Error())
+		}
+	}
+
 	if c.transactionPoller.interval <= 0 {
 		loader.addError("TX_POLLER_INTERVAL must be greater than 0")
 	}
@@ -1582,6 +1636,13 @@ func validateStellarNetworkConsistency(s StellarConfig, loader *envLoader) {
 		if strings.TrimSpace(s.allocationStrategyAddress) == "" {
 			loader.addError(
 				"STELLAR_ALLOCATION_STRATEGY_ADDRESS must be set when STELLAR_NETWORK_PASSPHRASE is the mainnet passphrase",
+			)
+		}
+		// An unset or zero cap means "no cap" to the TVL manager. On mainnet
+		// that must be an explicit choice, not a forgotten setting.
+		if cap, err := strconv.ParseFloat(strings.TrimSpace(s.mainnetVaultTVLCap), 64); err != nil || cap <= 0 {
+			loader.addError(
+				"STELLAR_MAINNET_VAULT_TVL_CAP must be a positive number when STELLAR_NETWORK_PASSPHRASE is the mainnet passphrase",
 			)
 		}
 

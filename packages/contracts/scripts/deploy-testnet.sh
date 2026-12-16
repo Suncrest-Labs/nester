@@ -206,6 +206,7 @@ NESTER_ID=$(deploy_contract "Nester" "$WASM_DIR/nester_contract_opt.wasm")
 echo ""
 echo "⏳  Initializing VaultToken (USDC)..."
 invoke "$VAULT_TOKEN_USDC_ID" initialize \
+  --admin "$DEPLOYER" \
   --vault "$VAULT_USDC_ID" \
   --name "Nester USDC Vault Token" \
   --symbol "nUSDC" \
@@ -215,6 +216,7 @@ echo "✓  VaultToken (USDC) initialized"
 echo ""
 echo "⏳  Initializing VaultToken (XLM)..."
 invoke "$VAULT_TOKEN_XLM_ID" initialize \
+  --admin "$DEPLOYER" \
   --vault "$VAULT_XLM_ID" \
   --name "Nester XLM Vault Token" \
   --symbol "nXLM" \
@@ -341,7 +343,8 @@ echo "  1. Copy the contents of $OUTPUT_FILE into:"
 echo "     apps/dapp/frontend/.env.local"
 echo "  2. Restart the dapp dev server"
 echo "  3. Upgrade workflow:"
-echo "     - Propose:  stellar contract invoke --id <CONTRACT_ID> -- propose_upgrade --admin <UPGRADER> --new_wasm_hash <HASH> --eta <ETA>"
+echo "     - Propose:  stellar contract invoke --id <CONTRACT_ID> -- propose_upgrade --proposer <UPGRADER> --new_wasm_hash <HASH> --eta <ETA>"
+echo "                 (older contracts — vault, treasury, allocation_strategy, … — name it --admin; check with --help)"
 echo "     - Execute:  stellar contract invoke --id <CONTRACT_ID> -- execute_upgrade --caller <CALLER> --wasm_hash <HASH>"
 echo "     - Migrate:  stellar contract invoke --id <CONTRACT_ID> -- migrate"
 

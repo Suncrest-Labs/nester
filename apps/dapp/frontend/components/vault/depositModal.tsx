@@ -21,7 +21,11 @@ import { useDepositPreview } from "@/hooks/useDepositPreview";
 import { useSlippage } from "@/hooks/useSlippage";
 import { SlippageControl } from "@/components/slippage-control";
 import { applySlippage } from "@/lib/slippage";
+import { useMoneyPathStatus } from "@/hooks/useMoneyPathStatus";
+import { pauseMessage } from "@/lib/money-path";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { FEE_SCHEDULE_TIERS, exitTiersToSummary } from "@/lib/fees";
+import { fetchExitFeeTiers } from "@/lib/stellar/transaction";
 import { useDepositPreflight } from "@/hooks/useDepositPreflight";
 import { addUsdcTrustline, preflightMessage } from "@/lib/stellar/preflight";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
@@ -221,6 +225,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   const { address } = useWallet();
   const { getAvailableBalance, recordPendingDeposit, confirmPendingDeposit, failPendingDeposit, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
+  const { deposit: depositPause } = useMoneyPathStatus();
 
   const [amountInput, setAmountInput] = useState("");
   const [state, setState] = useState<ActionState>("input");
@@ -255,6 +260,17 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
 
   const amount = Number(amountInput) || 0;
   const meta = vault ? getVaultMeta(vault) : null;
+  const [exitTiers, setExitTiers] = useState<typeof FEE_SCHEDULE_TIERS | null>(null);
+  useEffect(() => {
+    if (!open || !address || !vault?.contractAddress) return;
+    let cancelled = false;
+    fetchExitFeeTiers({ walletAddress: address, contractId: vault.contractAddress }).then((tiers) => {
+      if (!cancelled) setExitTiers(tiers ? exitTiersToSummary(tiers) : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, address, vault?.contractAddress]);
   const balance = getAvailableBalance(selectedAsset);
 
   const validationError = useMemo(() => {
@@ -287,7 +303,8 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   };
 
   const canSubmit =
-    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline && !preflightBlocked;
+    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline && !preflightBlocked &&
+    !depositPause.paused;
 
   const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
   const previewParams = useMemo(() => {
@@ -614,6 +631,41 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   </div>
                 ))}
               </div>
+
+              {/* Fee schedule summary before deposit */}
+              <div
+                data-testid="fee-schedule-summary"
+                className="mt-4 rounded-2xl border border-border bg-secondary/20 p-4 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                    Fee Schedule Summary
+                  </p>
+                  {!exitTiers && (
+                    <span data-testid="fee-schedule-default-note" className="text-muted-foreground">
+                      Default schedule
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2.5 space-y-1.5 text-muted-foreground">
+                  {(exitTiers ?? FEE_SCHEDULE_TIERS).map((tier) => (
+                    <div key={tier.id} className="flex items-center justify-between">
+                      <span>
+                        {tier.label} ({tier.tenureRange})
+                      </span>
+                      <span className="font-medium text-foreground">{tier.exitFeeRate} exit fee</span>
+                    </div>
+                  ))}
+                  {meta && (
+                    <div className="flex items-center justify-between border-t border-border/60 pt-1.5">
+                      <span>Performance / Management fee</span>
+                      <span className="font-medium text-foreground">
+                        {meta.performanceFeePct}% yield · {meta.managementFeePct}%/yr
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -734,6 +786,15 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               {trustlineError && (
                 <p className="mt-2 text-xs text-destructive">{trustlineError}</p>
               )}
+            </div>
+          )}
+
+          {depositPause.paused && state === "input" && (
+            <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <div className="flex items-start gap-2 text-sm text-amber-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{pauseMessage("deposit", depositPause.reason)}</span>
+              </div>
             </div>
           )}
 

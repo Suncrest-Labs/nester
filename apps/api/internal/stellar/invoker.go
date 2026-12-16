@@ -19,6 +19,7 @@ import (
 	"github.com/stellar/go/txnbuild"
 	"github.com/stellar/go/xdr"
 
+	"github.com/suncrestlabs/nester/apps/api/internal/rpcbudget"
 	"github.com/suncrestlabs/nester/apps/api/internal/telemetry"
 	logpkg "github.com/suncrestlabs/nester/apps/api/pkg/logger"
 )
@@ -150,6 +151,7 @@ func (c *ContractInvoker) rebuildRPC() {
 
 // InvokeVoidFunction calls a contract function with signature (caller: Address).
 func (c *ContractInvoker) InvokeVoidFunction(ctx context.Context, contractAddress, functionName string) error {
+	ctx = rpcbudget.WithPriority(ctx, rpcbudget.PriorityHigh)
 	ctx, span := startContractSpan(ctx, "invoke", contractAddress, functionName)
 	defer span.End()
 
@@ -187,6 +189,7 @@ func (c *ContractInvoker) SimulateVoidFunction(ctx context.Context, contractAddr
 // InvokeVoidFunctionSubmit simulates, signs, and submits a void contract call.
 // Returns the transaction hash without waiting for ledger confirmation.
 func (c *ContractInvoker) InvokeVoidFunctionSubmit(ctx context.Context, contractAddress, functionName string) (string, error) {
+	ctx = rpcbudget.WithPriority(ctx, rpcbudget.PriorityHigh)
 	signedB64, err := c.signVoidInvoke(ctx, contractAddress, functionName)
 	if err != nil {
 		return "", err
@@ -739,6 +742,7 @@ func (c *ContractInvoker) simulateContractFn(
 	contractAddress, functionName string,
 	args []xdr.ScVal,
 ) (xdr.ScVal, error) {
+	ctx = rpcbudget.WithDefaultPriority(ctx, rpcbudget.PriorityLow)
 	contractScAddr, err := contractAddressToXDR(contractAddress)
 	if err != nil {
 		return xdr.ScVal{}, err
@@ -850,6 +854,7 @@ func i128ScValToInt64(val xdr.ScVal) (int64, error) {
 // (caller: Address, arg0: i128, arg1: i128). Suitable for deposit and withdraw
 // where the operator acts as the transaction source and user.
 func (c *ContractInvoker) InvokeWithI128Pair(ctx context.Context, contractAddress, functionName string, arg0, arg1 int64) (string, error) {
+	ctx = rpcbudget.WithPriority(ctx, rpcbudget.PriorityHigh)
 	contractScAddr, err := contractAddressToXDR(contractAddress)
 	if err != nil {
 		return "", err
@@ -1141,6 +1146,7 @@ func scSymbol(s string) *xdr.ScSymbol {
 }
 
 func (c *ContractInvoker) invokeHostFunction(ctx context.Context, hostFn xdr.HostFunction) error {
+	ctx = rpcbudget.WithPriority(ctx, rpcbudget.PriorityHigh)
 	hash, err := c.submitHostFunction(ctx, hostFn)
 	if err != nil {
 		return err

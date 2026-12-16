@@ -49,11 +49,11 @@ var varNotes = map[string]varNote{
 	"STELLAR_MAINNET_VAULT_TVL_CAP": {
 		mainnet: "Default `0` means no per-vault cap. Set an explicit ceiling for the staged launch.",
 	},
-	"STELLAR_OPERATOR_FUNDED_DEPOSITS_ENABLED":  {mainnet: "Leave `false` unless STELLAR_OPERATOR_FUNDED_DEPOSIT_VAULTS and a max amount are set; this lets the API spend operator funds."},
-	"STELLAR_OPERATOR_FUNDED_DEPOSIT_VAULTS":    {mainnet: "Allow-list of vaults eligible for operator-funded deposits."},
+	"STELLAR_OPERATOR_FUNDED_DEPOSITS_ENABLED":   {mainnet: "Leave `false` unless STELLAR_OPERATOR_FUNDED_DEPOSIT_VAULTS and a max amount are set; this lets the API spend operator funds."},
+	"STELLAR_OPERATOR_FUNDED_DEPOSIT_VAULTS":     {mainnet: "Allow-list of vaults eligible for operator-funded deposits."},
 	"STELLAR_OPERATOR_FUNDED_DEPOSIT_MAX_AMOUNT": {mainnet: "Per-deposit ceiling. Default `0` is not a safe value if the feature is enabled."},
-	"WITHDRAWAL_BREAKER_ENABLED":                {mainnet: "Default `false` is unsafe for mainnet; enable it."},
-	"WITHDRAWAL_SLIPPAGE_BPS":                   {mainnet: "Must be between 1 and 300."},
+	"WITHDRAWAL_BREAKER_ENABLED":                 {mainnet: "Default `false` is unsafe for mainnet; enable it."},
+	"WITHDRAWAL_SLIPPAGE_BPS":                    {mainnet: "Must be between 1 and 300."},
 
 	"AUTH_JWT_SECRET": {
 		secret:  true,
