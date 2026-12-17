@@ -7,7 +7,7 @@ import {
     useNotifications,
 } from "@/components/notifications-provider";
 import { NotificationBell } from "@/components/notification-bell";
-import NotificationsPage from "@/app/notifications/page";
+import NotificationsPage from "@/app/notifications/client-page";
 import {
     coalesceNotifications,
     mapTypeToCategoryAndPriority,

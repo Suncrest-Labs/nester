@@ -1,4 +1,4 @@
-import { formatTvl } from "@/app/vaults/page";
+import { formatTvl } from "@/app/vaults/client-page";
 
 interface VaultMetricsProps {
   currentApy: number;
