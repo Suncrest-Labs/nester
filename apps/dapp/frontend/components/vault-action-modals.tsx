@@ -213,6 +213,7 @@ export function DepositModal({
 
     const amount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
     const [showLargeWarning, setShowLargeWarning] = useState(false);
+    const [restoreNotice, setRestoreNotice] = useState("");
     const { prices: tokenPrices } = useTokenPrices();
 
     const depositFeeParams = useMemo(() => {
@@ -260,6 +261,7 @@ export function DepositModal({
         setError("");
         setReceipt(null);
         setShowLargeWarning(false);
+        setRestoreNotice("");
         onClose();
     };
 
@@ -270,6 +272,7 @@ export function DepositModal({
         setError("");
         setState("confirming");
         setShowLargeWarning(false);
+        setRestoreNotice("");
 
         try {
             // Refuse to build a deposit against an unconfigured vault (#1094).
@@ -296,12 +299,17 @@ export function DepositModal({
             );
             await assertWalletOnDappNetwork();
 
-            const { xdr } = await buildDepositTransaction({
-                walletAddress: address,
-                contractId,
-                amount: depositAmount,
-                minSharesOut,
-            });
+            const { xdr } = await buildDepositTransaction(
+                {
+                    walletAddress: address,
+                    contractId,
+                    amount,
+                },
+                {
+                    onRestoreNeeded: () =>
+                        setRestoreNotice("Your position needs to be reactivated first. Please confirm the restore transaction in your wallet."),
+                }
+            );
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
@@ -542,6 +550,11 @@ export function DepositModal({
 
                     <div className="p-6">
                         <div className="rounded-3xl border border-border bg-white dark:bg-[#100F0F] p-5">
+                            {restoreNotice && (
+                                <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                                    {restoreNotice}
+                                </p>
+                            )}
                             <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
                                 Transaction Flow
                             </p>
@@ -738,6 +751,7 @@ export function WithdrawModal({
     // share balance instead of a rounded asset amount.
     const [withdrawAll, setWithdrawAll] = useState(false);
     const [showLargeWarning, setShowLargeWarning] = useState(false);
+    const [restoreNotice, setRestoreNotice] = useState("");
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
     const [progress, setProgress] = useState<TxProgress | null>(null);
@@ -804,6 +818,7 @@ export function WithdrawModal({
         setReceipt(null);
         setProgress(null);
         setShowLargeWarning(false);
+        setRestoreNotice("");
         onClose();
     };
 
@@ -814,7 +829,7 @@ export function WithdrawModal({
         setError("");
         setState("confirming");
         setShowLargeWarning(false);
-        setProgress({ stage: "simulate" });
+        setRestoreNotice("");
 
         try {
             const vaultDef = getVaultById(position.vaultId);
@@ -822,23 +837,18 @@ export function WithdrawModal({
                 ? (vaultDef?.contractXlmAddress || vaultDef?.contractAddress || "")
                 : (vaultDef?.contractAddress || "");
 
-            const { value: freshQuote } = await resolveFreshQuote(
-                { value: quote, fetchedAt: quotedAt.current },
-                () => {
-                    const next = getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll });
-                    if (!next) throw new Error("Unable to refresh the withdrawal quote. Please try again.");
-                    return next;
+            const { xdr } = await buildWithdrawTransaction(
+                {
+                    walletAddress: address,
+                    contractId,
+                    shares: quote.sharesBurned,
+                    minAssetsOut: quote.netAmount,
+                },
+                {
+                    onRestoreNeeded: () =>
+                        setRestoreNotice("Your position needs to be reactivated first. Please confirm the restore transaction in your wallet."),
                 }
             );
-            await assertWalletOnDappNetwork();
-
-            const { xdr } = await buildWithdrawTransaction({
-                walletAddress: address,
-                contractId,
-                shares: freshQuote.sharesBurned,
-                minAssetsOut: applySlippageToAmount(freshQuote.netAmount, slippageBps),
-            });
-            setProgress({ stage: "sign" });
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
@@ -1019,11 +1029,11 @@ export function WithdrawModal({
                         xlmUsdPrice={tokenPrices.XLM}
                     />
 
-                    <SlippageControl
-                        bps={slippageBps}
-                        onChange={setSlippageBps}
-                        disabled={state === "confirming" || state === "submitting"}
-                    />
+                    {restoreNotice && (
+                        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                            {restoreNotice}
+                        </p>
+                    )}
 
                     {/* Breakdown */}
                     <div className="space-y-2.5 rounded-2xl border border-border bg-white dark:bg-[#100F0F] p-4 text-sm">

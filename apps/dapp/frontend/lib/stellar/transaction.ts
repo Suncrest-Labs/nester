@@ -7,6 +7,7 @@ import {
   nativeToScVal,
   scValToNative,
   Address,
+  Operation,
 } from "@stellar/stellar-sdk";
 
 import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
@@ -293,6 +294,47 @@ export async function estimateWithdrawFee(
 
 // ── Transaction builders ──────────────────────────────────────────────────────
 
+async function simulateAndAssemble(
+  tx: Transaction,
+  server: SorobanRpc.Server,
+  walletAddress: string,
+  network: ReturnType<typeof getCurrentNetwork>,
+  onRestoreNeeded?: () => void,
+  rebuildTx?: () => Promise<Transaction>
+): Promise<Transaction> {
+  let sim = await server.simulateTransaction(tx);
+
+  if (SorobanRpc.Api.isSimulationRestore(sim)) {
+    onRestoreNeeded?.();
+    const account = await server.getAccount(walletAddress);
+    const restorePreamble = sim.restorePreamble;
+    const restoreTx = new TransactionBuilder(account, {
+      fee: restorePreamble.minResourceFee,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .setSorobanData(restorePreamble.transactionData)
+      .addOperation(Operation.restoreFootprint({}))
+      .setTimeout(30)
+      .build();
+
+    const signedRestoreXdr = await signTransaction(restoreTx.toXDR());
+    await submitTransaction(signedRestoreXdr);
+
+    if (rebuildTx) {
+      tx = await rebuildTx();
+    }
+    sim = await server.simulateTransaction(tx);
+  }
+
+  if (SorobanRpc.Api.isSimulationError(sim)) {
+    throw new TransactionFailedError(
+      (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
+    );
+  }
+
+  return SorobanRpc.assembleTransaction(tx, sim).build();
+}
+
 /**
  * Build a Soroban `deposit` contract invocation transaction.
  *
@@ -301,7 +343,8 @@ export async function estimateWithdrawFee(
  * floating point.
  */
 export async function buildDepositTransaction(
-  params: DepositParams
+  params: DepositParams,
+  options?: { onRestoreNeeded?: () => void }
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, amount: rawAmount, minSharesOut } = params;
   const network = getCurrentNetwork();
@@ -328,16 +371,22 @@ export async function buildDepositTransaction(
     .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
 
-  // Simulate to populate the transaction's footprint (Soroban requirement)
-  const sim = await server.simulateTransaction(tx);
-
-  if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new TransactionFailedError(
-      (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
-    );
-  }
-
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+  const assembled = await simulateAndAssemble(tx, server, walletAddress, network, options?.onRestoreNeeded, async () => {
+    const freshAccount = await server.getAccount(walletAddress);
+    return new TransactionBuilder(freshAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "deposit",
+          new Address(walletAddress).toScVal(),
+          nativeToScVal(amountStroops, { type: "i128" })
+        )
+      )
+      .setTimeout(30)
+      .build();
+  });
 
   return { xdr: assembled.toXDR(), transaction: assembled };
 }
@@ -349,7 +398,8 @@ export async function buildDepositTransaction(
  * Amounts can be provided as bigint stroops (recommended) or as human-readable numbers.
  */
 export async function buildWithdrawTransaction(
-  params: WithdrawParams
+  params: WithdrawParams,
+  options?: { onRestoreNeeded?: () => void }
 ): Promise<BuiltTransaction> {
   const { walletAddress, contractId, shares: rawShares, minAssetsOut: rawMinAssets = 0 } = params;
   const network = getCurrentNetwork();
@@ -383,15 +433,23 @@ export async function buildWithdrawTransaction(
     .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
 
-  const sim = await server.simulateTransaction(tx);
-
-  if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new TransactionFailedError(
-      (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
-    );
-  }
-
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+  const assembled = await simulateAndAssemble(tx, server, walletAddress, network, options?.onRestoreNeeded, async () => {
+    const freshAccount = await server.getAccount(walletAddress);
+    return new TransactionBuilder(freshAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "withdraw",
+          new Address(walletAddress).toScVal(),
+          nativeToScVal(sharesStroops, { type: "i128" }),
+          nativeToScVal(minAssetsStroops, { type: "i128" })
+        )
+      )
+      .setTimeout(30)
+      .build();
+  });
 
   return { xdr: assembled.toXDR(), transaction: assembled };
 }
