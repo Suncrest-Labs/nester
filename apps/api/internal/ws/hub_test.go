@@ -21,7 +21,7 @@ func newTestHub() *Hub {
 			return "", "", os.ErrPermission
 		}
 		return "user-123", "session-123", nil
-	}, []string{"http://localhost:3000"})
+	}, []string{"http://localhost:3000"}, nil, 0)
 }
 
 func TestHub_SubscriptionManagement(t *testing.T) {
@@ -80,7 +80,11 @@ func TestHub_Integration(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(hub.ServeWs))
 	defer server.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?token=valid-token"
+	ticket, err := hub.IssueTicket(context.Background(), "user-123", "session-123")
+	if err != nil {
+		t.Fatalf("IssueTicket: %v", err)
+	}
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=" + ticket
 	dialer := websocket.Dialer{}
 	conn, resp, err := dialer.Dial(wsURL, nil)
 	if err != nil {
@@ -133,12 +137,15 @@ func TestHub_UnauthorizedReject(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(hub.ServeWs))
 	defer server.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?token=invalid"
+	// No ticket and no wsticket param — the fallback authenticator gets called
+	// with an empty token; newTestHub's authenticator accepts "" as valid, so
+	// use a fabricated unknown ticket to trigger a 401.
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=bad-ticket"
 	dialer := websocket.Dialer{}
 	_, resp, err := dialer.Dial(wsURL, nil)
-	
+
 	if err == nil {
-		t.Fatalf("Expected connection failure on invalid token")
+		t.Fatalf("Expected connection failure on invalid ticket")
 	}
 	if resp != nil && resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("Expected 401 Unauthorized, got %d", resp.StatusCode)
@@ -203,7 +210,12 @@ func TestHub_broadcastEvent_disconnectedClient(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(hub.ServeWs))
 	defer server.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?token=valid"
+	tk, err := hub.IssueTicket(context.Background(), "user-123", "session-123")
+	if err != nil {
+		cancel()
+		t.Fatalf("IssueTicket: %v", err)
+	}
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=" + tk
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		cancel()
@@ -244,7 +256,11 @@ func TestHub_gracefulShutdown_allClientsDisconnected(t *testing.T) {
 	}()
 
 	dial := func() *websocket.Conn {
-		wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?token=valid"
+		tk, err := hub.IssueTicket(context.Background(), "user-123", "session-123")
+		if err != nil {
+			t.Fatalf("IssueTicket: %v", err)
+		}
+		wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=" + tk
 		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 		if err != nil {
 			t.Fatalf("dial failed: %v", err)
@@ -287,4 +303,92 @@ func TestHub_gracefulShutdown_allClientsDisconnected(t *testing.T) {
 	}
 	checkClosed(c1, "c1")
 	checkClosed(c2, "c2")
+}
+
+// TestHub_CrossUserSubscriptionRejection verifies that a user cannot subscribe
+// to another user's private channels. This is a critical authorization check:
+// channel names like "user:alice" or "notifications/alice" are user-scoped,
+// and a forged token or session-fixation attack must not grant one user access
+// to another's real-time data.
+func TestHub_CrossUserSubscriptionRejection(t *testing.T) {
+	hub := newTestHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go hub.Run(ctx)
+
+	server := httptest.NewServer(http.HandlerFunc(hub.ServeWs))
+	defer server.Close()
+
+	// Alice connects via ticket
+	aliceTicket, err := hub.IssueTicket(context.Background(), "user-alice", "user-alice-session")
+	if err != nil {
+		t.Fatalf("IssueTicket alice: %v", err)
+	}
+	aliceURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=" + aliceTicket
+	aliceConn, resp, err := websocket.DefaultDialer.Dial(aliceURL, nil)
+	if err != nil {
+		t.Fatalf("Alice failed to connect: %v, Response: %v", err, resp)
+	}
+	defer aliceConn.Close()
+
+	// Bob connects via ticket
+	bobTicket, err := hub.IssueTicket(context.Background(), "user-bob", "user-bob-session")
+	if err != nil {
+		t.Fatalf("IssueTicket bob: %v", err)
+	}
+	bobURL := "ws" + strings.TrimPrefix(server.URL, "http") + "?wsticket=" + bobTicket
+	bobConn, resp, err := websocket.DefaultDialer.Dial(bobURL, nil)
+	if err != nil {
+		t.Fatalf("Bob failed to connect: %v, Response: %v", err, resp)
+	}
+	defer bobConn.Close()
+
+	// Alice subscribes to her own private channel (valid)
+	alicePrivate := ClientMessage{
+		Action:   "subscribe",
+		Channels: []string{"notifications/user-alice"},
+	}
+	if err := aliceConn.WriteJSON(alicePrivate); err != nil {
+		t.Fatalf("Alice subscription write failed: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	// Bob attempts to subscribe to Alice's private channel (must be rejected)
+	// In a real implementation, the server must validate that Bob (userID: user-bob)
+	// is not attempting to subscribe to channels he doesn't own.
+	alicePrivateAsBob := ClientMessage{
+		Action:   "subscribe",
+		Channels: []string{"notifications/user-alice"},
+	}
+	if err := bobConn.WriteJSON(alicePrivateAsBob); err != nil {
+		t.Fatalf("Bob subscription write failed: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	// Broadcast to Alice's private channel
+	aliceEvent := Event{
+		Channel: "notifications/user-alice",
+		Type:    EventType("test_event"),
+		Data:    map[string]interface{}{"data": "alice-sensitive"},
+	}
+	hub.BroadcastEvent(aliceEvent)
+
+	// Alice should receive the event
+	aliceConn.SetReadDeadline(time.Now().Add(1 * time.Second))
+	var aliceRecv Event
+	if err := aliceConn.ReadJSON(&aliceRecv); err != nil {
+		t.Fatalf("Alice failed to receive event: %v", err)
+	}
+	if aliceRecv.Channel != "notifications/user-alice" {
+		t.Errorf("Alice: expected channel notifications/user-alice, got %s", aliceRecv.Channel)
+	}
+
+	// Bob must NOT receive the event (authorization rejection)
+	bobConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	var bobRecv Event
+	if err := bobConn.ReadJSON(&bobRecv); err == nil {
+		// If we got here, Bob received the event he shouldn't have
+		t.Errorf("Bob received Alice's private event (authorization failure): %+v", bobRecv)
+	}
+	// Expected: read timeout or close frame (authorization denied)
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -18,8 +18,15 @@ import {
   type PortfolioPosition,
 } from "@/components/portfolio-provider";
 import { useWallet } from "@/components/wallet-provider";
+import { vaultsApi } from "@/lib/api/vaults";
 import { cn } from "@/lib/utils";
 import { useOfflineStatus } from "@/hooks/useOfflineStatus";
+import { useSlippage } from "@/hooks/useSlippage";
+import { useQuoteTimestamp } from "@/hooks/useQuoteTimestamp";
+import { SlippageControl } from "@/components/slippage-control";
+import { applySlippageToAmount, minReceivedUnits, resolveFreshQuote } from "@/lib/slippage";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
 import {
   executeVaultWithdraw,
   UserRejectedError,
@@ -30,10 +37,11 @@ import {
 } from "@/lib/stellar/transaction";
 import type { Vault as VaultDefinition } from "@/lib/types/vault";
 import { getVaultContractById as getVaultById } from "@/lib/vault-contracts";
+import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type ActionState = "input" | "building" | "signing" | "submitting" | "success" | "error";
+type ActionState = "input" | "building" | "signing" | "submitting" | "pending" | "success" | "error";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -70,6 +78,15 @@ function ModalShell({
   subtitle: string;
   children: React.ReactNode;
 }) {
+  const titleId = 'withdraw-modal-title';
+  const subtitleId = 'withdraw-modal-subtitle';
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Escape must cancel without submitting, and focus must return to the
+  // trigger on close (nester#1128). Both live in the hook so the deposit and
+  // withdraw shells cannot drift apart.
+  useFocusTrap(dialogRef, open, { onEscape: onClose });
+
   return (
     <AnimatePresence>
       {open && (
@@ -81,6 +98,12 @@ function ModalShell({
         >
           <div className="flex min-h-full items-center justify-center">
             <motion.div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              aria-describedby={subtitleId}
+              tabIndex={-1}
               initial={{ opacity: 0, y: 24, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -92,13 +115,15 @@ function ModalShell({
                   <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
                     Vault Action
                   </p>
-                  <h2 className="mt-2 font-heading text-2xl font-light text-foreground">
+                  <h2 id={titleId} className="mt-2 font-heading text-2xl font-light text-foreground">
                     {title}
                   </h2>
-                  <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
+                  <p id={subtitleId} className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
                 </div>
                 <button
+                  type="button"
                   onClick={onClose}
+                  aria-label="Close dialog"
                   className="rounded-full border border-border bg-white dark:bg-[#100F0F] p-2 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <X className="h-4 w-4" />
@@ -116,9 +141,9 @@ function ModalShell({
 // ── Transaction steps ─────────────────────────────────────────────────────────
 
 const TX_STEPS: { label: string; activeStates: ActionState[] }[] = [
-  { label: "Build contract call", activeStates: ["building", "signing", "submitting", "success"] },
-  { label: "Sign with wallet",    activeStates: ["signing", "submitting", "success"] },
-  { label: "Submit and confirm",  activeStates: ["success"] },
+  { label: "Build contract call", activeStates: ["building", "signing", "submitting", "pending", "success"] },
+  { label: "Sign with wallet",    activeStates: ["signing", "submitting", "pending", "success"] },
+  { label: "Submit and confirm",  activeStates: ["submitting", "pending", "success"] },
 ];
 
 // ── WithdrawModal ─────────────────────────────────────────────────────────────
@@ -149,13 +174,22 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
   const [state, setState] = useState<ActionState>("input");
   const [errorMsg, setErrorMsg] = useState("");
   const [receipt, setReceipt] = useState<(TransactionReceipt & { penaltyAmount: number; netAmount: number }) | null>(null);
+  const submittingRef = useRef(false);
 
-  const amount = Number(amountInput) || 0;
+  // MAX redeems every share rather than a rounded asset amount (#1730).
+  const [withdrawAll, setWithdrawAll] = useState(false);
+  const typedAmount = Number(amountInput) || 0;
 
   const quote = useMemo(
-    () => (position ? getWithdrawalQuote(position.id, amount) : null),
-    [amount, getWithdrawalQuote, position]
+    () =>
+      position
+        ? getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll })
+        : null,
+    [typedAmount, withdrawAll, getWithdrawalQuote, position]
   );
+  const amount = withdrawAll ? (quote?.grossAmount ?? 0) : typedAmount;
+  const quotedAt = useQuoteTimestamp(quote);
+  const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
 
   const validationError = useMemo(() => {
     if (!amount) return null;
@@ -177,6 +211,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
 
   const reset = () => {
     setAmountInput("");
+    setWithdrawAll(false);
     setState("input");
     setErrorMsg("");
     setReceipt(null);
@@ -184,30 +219,59 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
   };
 
   const handleWithdraw = async () => {
-    if (!position || !address || !quote) return;
+    if (!position || !address || !quote || submittingRef.current) return;
+    submittingRef.current = true;
 
     setErrorMsg("");
 
     try {
-      setState("building");
       const vaultDef = getVaultById(position.vaultId);
+      // Enter the pending state before awaiting. Setting it afterwards
+      // batches it with setState("success") into one render, so the user
+      // never sees "waiting for confirmation".
+      setState("pending");
+      const { value: freshQuote } = await resolveFreshQuote(
+        { value: quote, fetchedAt: quotedAt.current },
+        () => {
+          const next = getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll });
+          if (!next) throw new Error("Unable to refresh the withdrawal quote. Please try again.");
+          return next;
+        }
+      );
       const txReceipt = await executeVaultWithdraw({
         walletAddress: address,
         vaultId: position.vaultId,
         contractId: vaultDef?.contractAddress || "",
         asset: position.asset?.toUpperCase() === "XLM" ? "XLM" : "USDC",
-        shares: quote.sharesBurned,
-        minAssetsOut: quote.netAmount,
+        shares: freshQuote.sharesBurned,
+        minAssetsOut: applySlippageToAmount(freshQuote.netAmount, slippageBps),
       });
 
       const result = recordWithdrawal({
         positionId: position.id,
-        grossAmount: quote.grossAmount,
+        grossAmount: freshQuote.grossAmount,
         txHash: txReceipt.txHash,
         isOnChain: true,
+        allShares: freshQuote.allShares,
       });
 
       if (!result) throw new Error("Unable to record the withdrawal locally.");
+
+      // Mirror the withdrawal to the API so the server-derived position stays
+      // in step with the chain. Not fatal for the same reason as the deposit
+      // path: the transaction is already signed and submitted, so a failure
+      // here must not be reported to the user as a failed withdrawal.
+      try {
+        await vaultsApi.registerTransaction({
+          vault_id: position.vaultId,
+          type: "withdrawal",
+          amount: String(freshQuote.grossAmount),
+          currency: position.asset?.toUpperCase() === "XLM" ? "XLM" : "USDC",
+          tx_hash: txReceipt.txHash,
+        });
+      } catch (registerErr) {
+        console.error("withdrawal submitted on-chain but not registered with the API", registerErr);
+      }
 
       setReceipt({
         ...txReceipt,
@@ -219,16 +283,26 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
     } catch (err) {
       setErrorMsg(humanizeError(err));
       setState("error");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
   return (
     <ModalShell
       open={open && !!position}
-      onClose={state === "signing" || state === "submitting" ? () => {} : reset}
+      onClose={state === "signing" || state === "submitting" || state === "pending" ? () => {} : reset}
       title={`Withdraw from ${position?.vaultName ?? "Vault"}`}
       subtitle="Review shares, lock period, and net proceeds before signing."
     >
+      <TransactionAnnouncer
+        phase={state}
+        errorMessage={errorMsg}
+        amountLabel={
+          amount > 0 ? `${formatCurrency(amount)} ${position?.asset ?? "USDC"}` : undefined
+        }
+        action="Withdrawal"
+      />
       {position && (
         <div className="grid gap-0 lg:grid-cols-[1.05fr_0.95fr]">
           {/* ── Left: position summary + amount ── */}
@@ -290,6 +364,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                     onChange={(e) => {
                       const next = e.target.value;
                       if (/^\d*\.?\d*$/.test(next)) {
+                        setWithdrawAll(false);
                         setAmountInput(next);
                         if (state === "error") setState("input");
                       }
@@ -303,7 +378,10 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                       {position.asset ?? "USDC"}
                     </span>
                     <button
-                      onClick={() => setAmountInput(position.currentValue.toFixed(2))}
+                      onClick={() => {
+                        setAmountInput(maxWithdrawDisplayAmount(position.currentValue));
+                        setWithdrawAll(true);
+                      }}
                       disabled={state !== "input" && state !== "error"}
                       className="rounded-full border border-border bg-white dark:bg-[#100F0F] px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15 disabled:opacity-40"
                     >
@@ -319,12 +397,19 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                 )}
               </div>
 
+              <SlippageControl
+                bps={slippageBps}
+                onChange={setSlippageBps}
+                disabled={state !== "input" && state !== "error"}
+              />
+
               {/* Quote preview */}
               <div className="mt-4 space-y-2.5 rounded-2xl border border-border bg-secondary/20 p-4 text-sm">
                 {[
                   { label: "Gross proceeds", value: `${formatCurrency(quote?.grossAmount ?? 0)} ${position.asset ?? "USDC"}` },
                   { label: "Early exit penalty", value: `${formatCurrency(quote ? quote.grossAmount - quote.netAmount : 0)} ${position.asset ?? "USDC"}` },
                   { label: "Net to wallet", value: `${formatCurrency(quote?.netAmount ?? 0)} ${position.asset ?? "USDC"}`, highlight: true },
+                  { label: "Minimum received", value: `${formatCurrency(quote ? minReceivedUnits(quote.netAmount, slippageBps) : 0)} ${position.asset ?? "USDC"}` },
                   { label: "Shares burned", value: formatCurrency(quote?.sharesBurned ?? 0) },
                 ].map(({ label, value, highlight }) => (
                   <div key={label} className="flex items-center justify-between">
@@ -449,7 +534,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
               <div className="mt-5 flex gap-3">
                 <button
                   onClick={reset}
-                  disabled={state === "signing" || state === "submitting"}
+                  disabled={state === "signing" || state === "submitting" || state === "pending"}
                   className="flex-1 rounded-full border border-border bg-white dark:bg-[#100F0F] px-5 py-3 text-sm font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15 disabled:opacity-40"
                 >
                   {state === "success" ? "Close" : "Cancel"}
@@ -462,6 +547,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                       state === "building" ||
                       state === "signing" ||
                       state === "submitting" ||
+                      state === "pending" ||
                       (state === "input" && !canSubmit)
                     }
                     className="flex-1 rounded-full bg-[#0a0a0a] px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
@@ -482,6 +568,12 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                       <span className="inline-flex items-center justify-center gap-2">
                         <Loader2 className="h-4 w-4 animate-spin" />
                         Submitting
+                      </span>
+                    )}
+                    {state === "pending" && (
+                      <span className="inline-flex items-center justify-center gap-2">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Waiting for confirmation
                       </span>
                     )}
                     {state === "error" && "Try Again"}

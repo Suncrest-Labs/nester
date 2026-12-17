@@ -1,9 +1,8 @@
-#![cfg(test)]
-
 extern crate std;
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{storage::Persistent as _, Address as _, Ledger as _},
+    xdr::{LedgerKey, ScVal},
     Address, Env, String,
 };
 
@@ -342,6 +341,88 @@ fn approve_and_transfer_from() {
 
 #[test]
 #[should_panic]
+fn approve_rejects_negative_amount() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+
+    client.approve(&alice, &spender, &-1_i128, &1_u32);
+}
+
+#[test]
+#[should_panic]
+fn approve_rejects_past_expiration_for_positive_amount() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+    env.ledger().with_mut(|li| li.sequence_number = 10);
+
+    client.approve(&alice, &spender, &1_i128, &9_u32);
+}
+
+#[test]
+fn approve_accepts_expiration_at_maximum_storage_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+    let current_ledger = env.ledger().sequence();
+    let expiration_ledger = current_ledger + env.storage().max_ttl();
+
+    client.approve(&alice, &spender, &1_i128, &expiration_ledger);
+
+    assert_eq!(client.allowance(&alice, &spender), 1);
+}
+
+#[test]
+#[should_panic]
+fn approve_rejects_expiration_beyond_maximum_storage_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+    let current_ledger = env.ledger().sequence();
+    let expiration_ledger = current_ledger + env.storage().max_ttl() + 1;
+
+    client.approve(&alice, &spender, &1_i128, &expiration_ledger);
+}
+
+#[test]
+fn approve_allows_zero_amount_revoke_with_past_expiration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+
+    client.approve(&alice, &spender, &1_000_i128, &100_u32);
+    env.ledger().with_mut(|li| li.sequence_number = 10);
+    client.approve(&alice, &spender, &0_i128, &9_u32);
+
+    assert_eq!(client.allowance(&alice, &spender), 0);
+}
+
+#[test]
+fn approve_allows_zero_amount_revoke_with_far_future_expiration() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let spender = Address::generate(&env);
+
+    client.approve(&alice, &spender, &0_i128, &u32::MAX);
+
+    assert_eq!(client.allowance(&alice, &spender), 0);
+}
+
+#[test]
+#[should_panic]
 fn transfer_from_exceeds_allowance_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -543,6 +624,38 @@ fn pure_shares_for_deposit_proportional() {
 }
 
 #[test]
+fn impaired_vault_rejects_new_deposit_with_typed_error() {
+    assert_eq!(
+        crate::try_shares_for_deposit_math(1_000, 10_000, 0),
+        Err(nester_common::ContractError::InvalidOperation)
+    );
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, _) = setup(&env);
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+
+    client.mint_for_deposit(&alice, &10_000_i128);
+    client.set_total_assets(&0_i128);
+
+    assert_eq!(
+        client.try_shares_for_deposit(&5_000_i128),
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            nester_common::ContractError::InvalidOperation as u32,
+        )))
+    );
+    assert_eq!(
+        client.try_mint_for_deposit(&bob, &5_000_i128),
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            nester_common::ContractError::InvalidOperation as u32,
+        )))
+    );
+    assert_eq!(client.total_supply(), 10_000);
+    assert_eq!(client.balance(&bob), 0);
+}
+
+#[test]
 fn pure_amount_for_shares_no_supply() {
     // total_supply == 0 → 1:1
     assert_eq!(crate::amount_for_shares_math(500, 0, 0), 500);
@@ -601,7 +714,10 @@ fn set_total_assets_unauthorized_caller_rejected() {
 
     env.mock_auths(&[]);
     let result = client.try_set_total_assets(&500_i128);
-    assert!(result.is_err(), "non-vault caller must not update total_assets");
+    assert!(
+        result.is_err(),
+        "non-vault caller must not update total_assets"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -655,8 +771,16 @@ fn transfer_to_self_is_a_no_op() {
     let before_supply = client.total_supply();
     client.transfer(&user, &user, &500_i128);
 
-    assert_eq!(client.balance(&user), 1_000_i128, "self-transfer must preserve balance");
-    assert_eq!(client.total_supply(), before_supply, "self-transfer must not change supply");
+    assert_eq!(
+        client.balance(&user),
+        1_000_i128,
+        "self-transfer must preserve balance"
+    );
+    assert_eq!(
+        client.total_supply(),
+        before_supply,
+        "self-transfer must not change supply"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -690,7 +814,11 @@ fn transfer_from_decrements_allowance() {
     client.approve(&owner, &spender, &800_i128, &(current_ledger + 1_000));
 
     client.transfer_from(&spender, &owner, &to, &300_i128);
-    assert_eq!(client.allowance(&owner, &spender), 500_i128, "allowance decremented");
+    assert_eq!(
+        client.allowance(&owner, &spender),
+        500_i128,
+        "allowance decremented"
+    );
     assert_eq!(client.balance(&to), 300_i128);
     assert_eq!(client.balance(&owner), 700_i128);
 }
@@ -712,21 +840,34 @@ fn total_supply_invariant_across_full_sequence() {
     assert_eq!(client.balance(&a), 1_000_i128);
     assert_eq!(client.balance(&b), 0_i128);
     assert_eq!(client.total_supply(), 1_000_i128);
-    assert_eq!(client.total_supply(), client.balance(&a) + client.balance(&b));
+    assert_eq!(
+        client.total_supply(),
+        client.balance(&a) + client.balance(&b)
+    );
 
     // 2. Transfer 400 A → B. Supply unchanged.
     client.transfer(&a, &b, &400_i128);
     assert_eq!(client.balance(&a), 600_i128);
     assert_eq!(client.balance(&b), 400_i128);
-    assert_eq!(client.total_supply(), 1_000_i128, "supply must not change on transfer");
-    assert_eq!(client.total_supply(), client.balance(&a) + client.balance(&b));
+    assert_eq!(
+        client.total_supply(),
+        1_000_i128,
+        "supply must not change on transfer"
+    );
+    assert_eq!(
+        client.total_supply(),
+        client.balance(&a) + client.balance(&b)
+    );
 
     // 3. Burn 100 from A's own balance. Supply decreases by 100.
     client.burn(&a, &100_i128);
     assert_eq!(client.balance(&a), 500_i128);
     assert_eq!(client.balance(&b), 400_i128);
     assert_eq!(client.total_supply(), 900_i128);
-    assert_eq!(client.total_supply(), client.balance(&a) + client.balance(&b));
+    assert_eq!(
+        client.total_supply(),
+        client.balance(&a) + client.balance(&b)
+    );
 
     // 4. Burn the rest via burn_for_withdrawal. Supply → 0.
     client.burn_for_withdrawal(&a, &500_i128);
@@ -742,4 +883,208 @@ fn balance_of_unfunded_account_is_zero() {
     let (client, _vault, _) = setup(&env);
     let stranger = Address::generate(&env);
     assert_eq!(client.balance(&stranger), 0_i128);
+}
+
+// ---------------------------------------------------------------------------
+// Storage layout (#1470)
+// ---------------------------------------------------------------------------
+
+/// CPU and memory of `mint_for_deposit` for a fresh depositor, after
+/// `holders` other accounts already hold shares.
+///
+/// The deposit is measured in a new `Env` restored from a ledger snapshot,
+/// so storage is loaded on demand as on the network instead of the test
+/// host carrying every entry written during setup.
+fn deposit_cost_with_holders(holders: u32) -> (u64, u64) {
+    let setup_env = Env::default();
+    setup_env.mock_all_auths();
+    setup_env.budget().reset_unlimited();
+    let (client, _, token_id) = setup(&setup_env);
+    for _ in 0..holders {
+        client.mint_for_deposit(&Address::generate(&setup_env), &1_000);
+    }
+
+    // A depositor that does not hold shares yet.
+    let user = Address::generate(&setup_env);
+
+    // Drop auth nonces recorded during setup: the restored Env replays the
+    // same nonce sequence and would hit "nonce already exists".
+    let mut snapshot = setup_env.to_snapshot();
+    snapshot.ledger.ledger_entries.retain(|(key, _)| {
+        !matches!(
+            key.as_ref(),
+            LedgerKey::ContractData(d) if matches!(d.key, ScVal::LedgerKeyNonce(_))
+        )
+    });
+
+    let env = Env::from_snapshot(snapshot);
+    env.mock_all_auths();
+    let token_id = nester_test_utils::env::carry_address(&setup_env, &env, &token_id);
+    let user = nester_test_utils::env::carry_address(&setup_env, &env, &user);
+    env.register_contract(Some(&token_id), VaultTokenContract);
+    let client = VaultTokenContractClient::new(&env, &token_id);
+    assert_eq!(client.total_supply(), 1_000 * i128::from(holders));
+    assert_eq!(client.balance(&user), 0);
+
+    env.budget().reset_default();
+    client.mint_for_deposit(&user, &1_000);
+    (
+        env.budget().cpu_instruction_cost(),
+        env.budget().memory_bytes_cost(),
+    )
+}
+
+#[test]
+fn deposit_cost_does_not_grow_with_holder_count() {
+    let (cpu_1, mem_1) = deposit_cost_with_holders(1);
+    let (cpu_1000, mem_1000) = deposit_cost_with_holders(1_000);
+    std::println!("deposit_cost holders=1 cpu={cpu_1} mem={mem_1}");
+    std::println!("deposit_cost holders=1000 cpu={cpu_1000} mem={mem_1000}");
+    assert!(
+        cpu_1000 * 100 <= cpu_1 * 105,
+        "cpu with 1000 holders ({cpu_1000}) is more than 5% above 1 holder ({cpu_1})"
+    );
+    assert!(
+        mem_1000 * 100 <= mem_1 * 105,
+        "mem with 1000 holders ({mem_1000}) is more than 5% above 1 holder ({mem_1})"
+    );
+}
+
+#[test]
+fn balances_and_allowances_are_not_in_instance_storage() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, token_id) = setup(&env);
+    let user = Address::generate(&env);
+    let spender = Address::generate(&env);
+    client.mint_for_deposit(&user, &1_000);
+    client.approve(&user, &spender, &500, &1_000);
+
+    env.as_contract(&token_id, || {
+        let balance = crate::DataKey::Balance(user.clone());
+        let allowance = crate::DataKey::Allowance(user.clone(), spender.clone());
+        assert!(!env.storage().instance().has(&balance));
+        assert!(!env.storage().instance().has(&allowance));
+        assert!(env.storage().persistent().has(&balance));
+        assert!(env.storage().persistent().has(&allowance));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Persistent TTL renewal
+// ---------------------------------------------------------------------------
+
+const APPROVAL_EXPIRATION: u32 = 1_000_000;
+
+fn persistent_ttl(env: &Env, token_id: &Address, key: &crate::DataKey) -> u32 {
+    env.as_contract(token_id, || env.storage().persistent().get_ttl(key))
+}
+
+fn assert_position_ttl(env: &Env, token_id: &Address, user: &Address) {
+    for key in [
+        crate::DataKey::Balance(user.clone()),
+        crate::DataKey::DepositTimestamp(user.clone()),
+    ] {
+        assert_eq!(
+            persistent_ttl(env, token_id, &key),
+            nester_common::POSITION_TTL_EXTEND_TO_LEDGERS
+        );
+    }
+}
+
+/// An allowance lives until its `expiration_ledger` (SEP-41), not for the
+/// position TTL.
+fn assert_allowance_ttl(env: &Env, token_id: &Address, user: &Address, spender: &Address) {
+    assert_eq!(
+        persistent_ttl(
+            env,
+            token_id,
+            &crate::DataKey::Allowance(user.clone(), spender.clone())
+        ),
+        APPROVAL_EXPIRATION - env.ledger().sequence()
+    );
+}
+
+/// Mints and approves for `user`, then moves the ledger forward until the
+/// balance and deposit timestamp are one ledger below the renewal threshold.
+fn setup_entries_near_expiry(
+    env: &Env,
+) -> (VaultTokenContractClient<'_>, Address, Address, Address) {
+    let (client, _, token_id) = setup(env);
+    let user = Address::generate(env);
+    let spender = Address::generate(env);
+    client.mint_for_deposit(&user, &1_000);
+    client.approve(&user, &spender, &500, &APPROVAL_EXPIRATION);
+    client.extend_ttl(&None);
+
+    assert_position_ttl(env, &token_id, &user);
+    assert_allowance_ttl(env, &token_id, &user, &spender);
+
+    let advance = nester_common::POSITION_TTL_EXTEND_TO_LEDGERS
+        - nester_common::POSITION_TTL_THRESHOLD_LEDGERS
+        + 1;
+    env.ledger().with_mut(|li| li.sequence_number += advance);
+    assert_eq!(
+        persistent_ttl(env, &token_id, &crate::DataKey::Balance(user.clone())),
+        nester_common::POSITION_TTL_THRESHOLD_LEDGERS - 1
+    );
+    (client, token_id, user, spender)
+}
+
+#[test]
+fn writes_renew_persistent_ttl() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, token_id, user, spender) = setup_entries_near_expiry(&env);
+
+    client.mint_for_deposit(&user, &1_000);
+    client.approve(&user, &spender, &400, &APPROVAL_EXPIRATION);
+
+    assert_position_ttl(&env, &token_id, &user);
+    assert_allowance_ttl(&env, &token_id, &user, &spender);
+}
+
+#[test]
+fn reads_renew_balance_and_deposit_timestamp() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, token_id, user, _) = setup_entries_near_expiry(&env);
+
+    assert_eq!(client.balance(&user), 1_000);
+    assert!(client.get_deposit_time(&user) <= env.ledger().timestamp());
+
+    assert_position_ttl(&env, &token_id, &user);
+}
+
+#[test]
+fn extend_ttl_renews_balance_and_deposit_timestamp() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, token_id, user, spender) = setup_entries_near_expiry(&env);
+
+    client.extend_ttl(&Some(user.clone()));
+
+    assert_position_ttl(&env, &token_id, &user);
+    // extend_ttl leaves the allowance on its own expiration-based TTL.
+    assert_allowance_ttl(&env, &token_id, &user, &spender);
+}
+
+#[test]
+fn zero_balance_entry_is_removed() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, token_id) = setup(&env);
+    let user = Address::generate(&env);
+    let other = Address::generate(&env);
+    client.mint_for_deposit(&user, &1_000);
+
+    client.transfer(&user, &other, &1_000);
+
+    assert_eq!(client.balance(&user), 0);
+    env.as_contract(&token_id, || {
+        assert!(!env
+            .storage()
+            .persistent()
+            .has(&crate::DataKey::Balance(user.clone())));
+    });
 }

@@ -22,11 +22,11 @@ func baseEnv(t *testing.T) {
 		"AUTH_JWT_SECRET", "AUTH_ACCESS_TOKEN_EXPIRY", "AUTH_REFRESH_TOKEN_EXPIRY", "AUTH_ABSOLUTE_SESSION_LIFETIME", "AUTH_CHALLENGE_EXPIRY",
 		"RATELIMIT_GLOBAL_LIMIT", "RATELIMIT_GLOBAL_WINDOW", "RATELIMIT_WRITE_LIMIT", "RATELIMIT_WRITE_WINDOW",
 		"RATELIMIT_WALLET_LIMIT", "RATELIMIT_WALLET_WINDOW",
-		"RATELIMIT_AUTH_LIMIT", "RATELIMIT_AUTH_WINDOW", "RATELIMIT_SETTLEMENT_LIMIT", "RATELIMIT_SETTLEMENT_WINDOW",
 		"RATELIMIT_TRUSTED_PROXY_COUNT",
 		"LOG_LEVEL", "LOG_FORMAT",
 		"ALLOWED_ORIGINS",
-		"RUN_MIGRATIONS", "MIGRATIONS_DIR", "STARTUP_DEPENDENCY_TIMEOUT",
+		"RUN_MIGRATIONS", "ALLOW_MAINNET_AUTO_MIGRATE", "MIGRATIONS_DIR", "STARTUP_DEPENDENCY_TIMEOUT",
+		"METRICS_ENABLED", "METRICS_ADDR",
 	} {
 		t.Setenv(key, "")
 	}
@@ -60,7 +60,6 @@ func TestLoadFromDotEnv(t *testing.T) {
 		"STELLAR_HORIZON_URL=https://horizon.example.com",
 		"AUTH_JWT_SECRET=this-is-a-very-secret-jwt-key-that-is-at-least-thirty-two-bytes",
 		"ALLOWED_ORIGINS=https://app.example.com",
-		"PAYSTACK_SECRET_KEY=sk_test_dummy",
 	}, "\n"))
 
 	chdir(t, dir)
@@ -213,7 +212,6 @@ func TestLoadEnvVarsTakePrecedenceOverDotEnv(t *testing.T) {
 	t.Setenv("STELLAR_RPC_URL", "https://envvar-rpc.example.com")
 	t.Setenv("STELLAR_HORIZON_URL", "https://envvar-horizon.example.com")
 	t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
-	t.Setenv("PAYSTACK_SECRET_KEY", "sk_test_dummy")
 
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ".env"), strings.Join([]string{
@@ -258,7 +256,6 @@ func TestLoadConcurrentCalls(t *testing.T) {
 		"STELLAR_HORIZON_URL=https://horizon.example.com",
 		"AUTH_JWT_SECRET=this-is-a-very-secret-jwt-key-that-is-at-least-thirty-two-bytes",
 		"ALLOWED_ORIGINS=https://app.example.com",
-		"PAYSTACK_SECRET_KEY=sk_test_dummy",
 	}, "\n"))
 	chdir(t, dir)
 
@@ -309,7 +306,6 @@ func TestLoadProcessEnvOverridesDotEnvAndFallsBack(t *testing.T) {
 	t.Setenv("SERVER_PORT", "9091")
 	t.Setenv("DATABASE_DSN", "postgres://env:secret@localhost:5432/nester?sslmode=disable")
 	t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
-	t.Setenv("PAYSTACK_SECRET_KEY", "sk_test_dummy")
 
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ".env"), strings.Join([]string{
@@ -450,9 +446,11 @@ func TestLoadAllDefaults(t *testing.T) {
 		{"ratelimit wallet window", cfg.RateLimit().WalletWindow(), 1 * time.Minute},
 		{"ratelimit auth limit", cfg.RateLimit().AuthLimit(), 10},
 		{"ratelimit auth window", cfg.RateLimit().AuthWindow(), 1 * time.Minute},
-		{"ratelimit settlement limit", cfg.RateLimit().SettlementLimit(), 5},
-		{"ratelimit settlement window", cfg.RateLimit().SettlementWindow(), 1 * time.Minute},
 		{"ratelimit trusted proxy count", cfg.RateLimit().TrustedProxyCount(), 0},
+		{"ratelimit quota enabled", cfg.RateLimit().QuotaEnabled(), true},
+		{"ratelimit quota limit", cfg.RateLimit().QuotaLimit(), 300},
+		{"ratelimit quota window", cfg.RateLimit().QuotaWindow(), 1 * time.Minute},
+		{"ratelimit quota bypass token", cfg.RateLimit().QuotaBypassToken(), ""},
 	}
 
 	for _, tc := range cases {
@@ -489,7 +487,6 @@ func TestLoadProductionMode(t *testing.T) {
 	requiredEnv(t)
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
-	t.Setenv("PAYSTACK_SECRET_KEY", "sk_test_dummy")
 
 	chdir(t, t.TempDir())
 
@@ -799,7 +796,6 @@ func TestLoadWalletRateLimitOverrides(t *testing.T) {
 }
 
 // TestLoadSensitiveRateLimitRejectsNonPositiveValues verifies validation of the
-// strict auth and settlement rate-limit knobs.
 func TestLoadSensitiveRateLimitRejectsNonPositiveValues(t *testing.T) {
 	cases := []struct {
 		name string
@@ -810,8 +806,9 @@ func TestLoadSensitiveRateLimitRejectsNonPositiveValues(t *testing.T) {
 		{"zero auth limit", "RATELIMIT_AUTH_LIMIT", "0", "RATELIMIT_AUTH_LIMIT must be greater than 0"},
 		{"negative auth limit", "RATELIMIT_AUTH_LIMIT", "-1", "RATELIMIT_AUTH_LIMIT must be greater than 0"},
 		{"zero auth window", "RATELIMIT_AUTH_WINDOW", "0s", "RATELIMIT_AUTH_WINDOW must be greater than 0"},
-		{"zero settlement limit", "RATELIMIT_SETTLEMENT_LIMIT", "0", "RATELIMIT_SETTLEMENT_LIMIT must be greater than 0"},
-		{"zero settlement window", "RATELIMIT_SETTLEMENT_WINDOW", "0s", "RATELIMIT_SETTLEMENT_WINDOW must be greater than 0"},
+		{"zero api key limit", "RATELIMIT_APIKEY_LIMIT", "0", "RATELIMIT_APIKEY_LIMIT must be greater than 0"},
+		{"negative api key limit", "RATELIMIT_APIKEY_LIMIT", "-1", "RATELIMIT_APIKEY_LIMIT must be greater than 0"},
+		{"zero api key window", "RATELIMIT_APIKEY_WINDOW", "0s", "RATELIMIT_APIKEY_WINDOW must be greater than 0"},
 	}
 
 	for _, tc := range cases {
@@ -835,15 +832,12 @@ func TestLoadSensitiveRateLimitRejectsNonPositiveValues(t *testing.T) {
 }
 
 // TestLoadSensitiveRateLimitOverrides verifies env overrides for the strict auth
-// and settlement rate-limit knobs are honoured.
 func TestLoadSensitiveRateLimitOverrides(t *testing.T) {
 	baseEnv(t)
 	requiredEnv(t)
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("RATELIMIT_AUTH_LIMIT", "7")
 	t.Setenv("RATELIMIT_AUTH_WINDOW", "30s")
-	t.Setenv("RATELIMIT_SETTLEMENT_LIMIT", "3")
-	t.Setenv("RATELIMIT_SETTLEMENT_WINDOW", "45s")
 
 	chdir(t, t.TempDir())
 
@@ -857,11 +851,28 @@ func TestLoadSensitiveRateLimitOverrides(t *testing.T) {
 	if got := cfg.RateLimit().AuthWindow(); got != 30*time.Second {
 		t.Errorf("AuthWindow() = %s, want 30s", got)
 	}
-	if got := cfg.RateLimit().SettlementLimit(); got != 3 {
-		t.Errorf("SettlementLimit() = %d, want 3", got)
+}
+
+// TestLoadAPIKeyRateLimitOverrides verifies env overrides for the per-API-key
+// rate limit (nester#1343).
+func TestLoadAPIKeyRateLimitOverrides(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_APIKEY_LIMIT", "500")
+	t.Setenv("RATELIMIT_APIKEY_WINDOW", "2m")
+
+	chdir(t, t.TempDir())
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
 	}
-	if got := cfg.RateLimit().SettlementWindow(); got != 45*time.Second {
-		t.Errorf("SettlementWindow() = %s, want 45s", got)
+	if got := cfg.RateLimit().APIKeyLimit(); got != 500 {
+		t.Errorf("APIKeyLimit() = %d, want 500", got)
+	}
+	if got := cfg.RateLimit().APIKeyWindow(); got != 2*time.Minute {
+		t.Errorf("APIKeyWindow() = %s, want 2m", got)
 	}
 }
 
@@ -877,7 +888,6 @@ func TestLoadRateLimitRejectsSubMillisecondWindows(t *testing.T) {
 	}{
 		{"global", "RATELIMIT_GLOBAL_WINDOW", "RATELIMIT_GLOBAL_WINDOW must be at least 1ms"},
 		{"auth", "RATELIMIT_AUTH_WINDOW", "RATELIMIT_AUTH_WINDOW must be at least 1ms"},
-		{"settlement", "RATELIMIT_SETTLEMENT_WINDOW", "RATELIMIT_SETTLEMENT_WINDOW must be at least 1ms"},
 	}
 
 	for _, tc := range cases {
@@ -1034,6 +1044,46 @@ func TestLoadAllowsDefaultJWTSecretInDevelopment(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsLowEntropyJWTSecret verifies that a secret long enough to
+// pass the length check but composed of too few distinct characters is rejected
+// (nester#1106).
+func TestLoadRejectsLowEntropyJWTSecret(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	// 32 'a's: passes length, fails entropy.
+	t.Setenv("AUTH_JWT_SECRET", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+	chdir(t, t.TempDir())
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected Load() to fail when AUTH_JWT_SECRET has insufficient entropy")
+	}
+	if !strings.Contains(err.Error(), "entropy") {
+		t.Fatalf("expected entropy error message, got %q", err.Error())
+	}
+}
+
+// TestJWTSecretHasAdequateEntropy covers the helper directly.
+func TestJWTSecretHasAdequateEntropy(t *testing.T) {
+	cases := []struct {
+		secret string
+		want   bool
+	}{
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false},  // single distinct byte
+		{"abababababababababababababababab", false},  // only 2 distinct bytes
+		{"abcdefg" + strings.Repeat("a", 25), false}, // 7 distinct bytes
+		{"abcdefgh" + strings.Repeat("a", 24), true}, // exactly 8 distinct bytes
+		{"this-is-a-very-secret-jwt-key-that-is-at-least-thirty-two-bytes", true},
+	}
+	for _, tc := range cases {
+		if got := jwtSecretHasAdequateEntropy(tc.secret); got != tc.want {
+			t.Errorf("jwtSecretHasAdequateEntropy(%q) = %v, want %v", tc.secret, got, tc.want)
+		}
+	}
+}
+
 // TestLoadAllowedOriginsRejectsMalformed verifies malformed origins are rejected.
 func TestLoadAllowedOriginsRejectsMalformed(t *testing.T) {
 	cases := []struct {
@@ -1067,92 +1117,68 @@ func TestLoadAllowedOriginsRejectsMalformed(t *testing.T) {
 	}
 }
 
-// TestLoadPaymentProviderKeysValidation verifies that production/staging requires
-// at least one payment provider key, while development does not.
-func TestLoadPaymentProviderKeysValidation(t *testing.T) {
-	t.Run("production fails when both keys are empty", func(t *testing.T) {
-		baseEnv(t)
-		requiredEnv(t)
-		t.Setenv("APP_ENV", "production")
-		t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
+// TestLoadPaymentProviderKeysOptional verifies that no environment requires a
+// fiat payment provider key. The offramp feature the keys served was dropped
+// (#1154); requiring them only blocked staging deploys behind dummy
+// credentials, or pushed operators to set a wrong APP_ENV -- which would also
+// silently disable the JWT-default and CORS-origin guards.
+func TestLoadPaymentProviderKeysOptional(t *testing.T) {
+	for _, env := range []string{"production", "staging", "development", "test"} {
+		t.Run(env+" succeeds with no provider key", func(t *testing.T) {
+			baseEnv(t)
+			requiredEnv(t)
+			t.Setenv("APP_ENV", env)
+			if env == "production" || env == "staging" {
+				t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
+			}
 
-		chdir(t, t.TempDir())
+			chdir(t, t.TempDir())
 
-		_, err := Load()
-		if err == nil {
-			t.Fatal("expected Load() to fail when both provider keys are empty in production")
-		}
-		if !strings.Contains(err.Error(), "PAYSTACK_SECRET_KEY") {
-			t.Fatalf("expected error to mention PAYSTACK_SECRET_KEY, got %q", err.Error())
-		}
-	})
+			if _, err := Load(); err != nil {
+				t.Fatalf("Load() error = %v (no environment should require a fiat provider key)", err)
+			}
+		})
+	}
+}
 
-	t.Run("staging fails when both keys are empty", func(t *testing.T) {
+// TestStagingGuardsSurviveProviderKeyRemoval pins the guards that dropping the
+// fiat requirement must not weaken: staging still rejects the development JWT
+// default and still demands an explicit CORS origin list. These are the guards
+// an operator would have lost by setting a wrong APP_ENV to work around the
+// provider requirement, so they are asserted here alongside its removal.
+func TestStagingGuardsSurviveProviderKeyRemoval(t *testing.T) {
+	t.Run("staging still rejects the development JWT default", func(t *testing.T) {
 		baseEnv(t)
 		requiredEnv(t)
 		t.Setenv("APP_ENV", "staging")
 		t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
+		t.Setenv("AUTH_JWT_SECRET", defaultDevJWTSecret)
 
 		chdir(t, t.TempDir())
 
 		_, err := Load()
 		if err == nil {
-			t.Fatal("expected Load() to fail when both provider keys are empty in staging")
+			t.Fatal("expected Load() to reject the development JWT default in staging")
 		}
-		if !strings.Contains(err.Error(), "PAYSTACK_SECRET_KEY") {
-			t.Fatalf("expected error to mention PAYSTACK_SECRET_KEY, got %q", err.Error())
-		}
-	})
-
-	t.Run("production succeeds with paystack key set", func(t *testing.T) {
-		baseEnv(t)
-		requiredEnv(t)
-		t.Setenv("APP_ENV", "production")
-		t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
-		t.Setenv("PAYSTACK_SECRET_KEY", "sk_test_dummy")
-
-		chdir(t, t.TempDir())
-
-		if _, err := Load(); err != nil {
-			t.Fatalf("Load() error = %v", err)
+		if !strings.Contains(err.Error(), "AUTH_JWT_SECRET") {
+			t.Fatalf("expected error to mention AUTH_JWT_SECRET, got %q", err.Error())
 		}
 	})
 
-	t.Run("production succeeds with flutterwave key set", func(t *testing.T) {
+	t.Run("staging still requires an explicit CORS origin list", func(t *testing.T) {
 		baseEnv(t)
 		requiredEnv(t)
-		t.Setenv("APP_ENV", "production")
-		t.Setenv("ALLOWED_ORIGINS", "https://app.example.com")
-		t.Setenv("FLUTTERWAVE_SECRET_KEY", "FLWSECK_TEST-dummy")
+		t.Setenv("APP_ENV", "staging")
+		t.Setenv("ALLOWED_ORIGINS", "")
 
 		chdir(t, t.TempDir())
 
-		if _, err := Load(); err != nil {
-			t.Fatalf("Load() error = %v", err)
+		_, err := Load()
+		if err == nil {
+			t.Fatal("expected Load() to require ALLOWED_ORIGINS in staging")
 		}
-	})
-
-	t.Run("development succeeds without any provider key", func(t *testing.T) {
-		baseEnv(t)
-		requiredEnv(t)
-		t.Setenv("APP_ENV", "development")
-
-		chdir(t, t.TempDir())
-
-		if _, err := Load(); err != nil {
-			t.Fatalf("Load() error = %v (dev should not require provider keys)", err)
-		}
-	})
-
-	t.Run("test env succeeds without any provider key", func(t *testing.T) {
-		baseEnv(t)
-		requiredEnv(t)
-		t.Setenv("APP_ENV", "test")
-
-		chdir(t, t.TempDir())
-
-		if _, err := Load(); err != nil {
-			t.Fatalf("Load() error = %v (test env should not require provider keys)", err)
+		if !strings.Contains(err.Error(), "ALLOWED_ORIGINS") {
+			t.Fatalf("expected error to mention ALLOWED_ORIGINS, got %q", err.Error())
 		}
 	})
 }
@@ -1204,6 +1230,54 @@ func TestLoadRunMigrationsFlag(t *testing.T) {
 			}
 			if got := cfg.Startup().EnableAutoMigrate(); got != tc.wantEnable {
 				t.Fatalf("EnableAutoMigrate() = %v, want %v", got, tc.wantEnable)
+			}
+		})
+	}
+}
+
+// TestLoadMainnetAutoMigrateGuard verifies mainnet refuses RUN_MIGRATIONS=true
+// unless ALLOW_MAINNET_AUTO_MIGRATE=true is also set.
+func TestLoadMainnetAutoMigrateGuard(t *testing.T) {
+	cases := []struct {
+		name        string
+		passphrase  string
+		rpcURL      string
+		runMigr     string
+		allowMainnt string
+		wantErr     bool
+	}{
+		{"mainnet with auto-migrate errors", StellarMainnetPassphrase, "https://soroban.example.com", "true", "", true},
+		{"mainnet with auto-migrate and explicit override ok", StellarMainnetPassphrase, "https://soroban.example.com", "true", "true", false},
+		{"mainnet with auto-migrate and override false errors", StellarMainnetPassphrase, "https://soroban.example.com", "true", "false", true},
+		{"mainnet without auto-migrate ok", StellarMainnetPassphrase, "https://soroban.example.com", "false", "", false},
+		{"testnet with auto-migrate ok", StellarTestnetPassphrase, "https://soroban-testnet.stellar.org", "true", "", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseEnv(t)
+			requiredEnv(t)
+			t.Setenv("STELLAR_NETWORK_PASSPHRASE", tc.passphrase)
+			t.Setenv("STELLAR_RPC_URL", tc.rpcURL)
+			t.Setenv("STELLAR_HORIZON_URL", "https://horizon.example.com")
+			t.Setenv("YIELD_REGISTRY_CONTRACT", "CAAAA")
+			t.Setenv("STELLAR_ALLOCATION_STRATEGY_ADDRESS", "CBBBB")
+			t.Setenv("RUN_MIGRATIONS", tc.runMigr)
+			t.Setenv("ALLOW_MAINNET_AUTO_MIGRATE", tc.allowMainnt)
+			chdir(t, t.TempDir())
+
+			_, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected Load() to reject mainnet auto-migrate")
+				}
+				if !strings.Contains(err.Error(), "ALLOW_MAINNET_AUTO_MIGRATE") {
+					t.Fatalf("expected error to mention ALLOW_MAINNET_AUTO_MIGRATE, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
 			}
 		})
 	}
@@ -1278,4 +1352,198 @@ type testErr struct {
 
 func (e *testErr) Error() string {
 	return e.message
+}
+
+// Quotas must be tunable per environment — the whole point is that staging can
+// run tighter limits than production while a load test opts out entirely.
+func TestLoadQuotaOverrides(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_QUOTA_LIMIT", "50")
+	t.Setenv("RATELIMIT_QUOTA_WINDOW", "30s")
+	t.Setenv("RATELIMIT_QUOTA_BYPASS_TOKEN", "load-test-token")
+
+	chdir(t, t.TempDir())
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := cfg.RateLimit().QuotaLimit(); got != 50 {
+		t.Errorf("QuotaLimit() = %d, want 50", got)
+	}
+	if got := cfg.RateLimit().QuotaWindow(); got != 30*time.Second {
+		t.Errorf("QuotaWindow() = %s, want 30s", got)
+	}
+	if got := cfg.RateLimit().QuotaBypassToken(); got != "load-test-token" {
+		t.Errorf("QuotaBypassToken() = %q, want %q", got, "load-test-token")
+	}
+	if !cfg.RateLimit().QuotaEnabled() {
+		t.Error("QuotaEnabled() = false, want true by default")
+	}
+}
+
+// The documented load-test opt-out.
+func TestLoadQuotaCanBeDisabled(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_QUOTA_ENABLED", "false")
+
+	chdir(t, t.TempDir())
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.RateLimit().QuotaEnabled() {
+		t.Error("QuotaEnabled() = true, want false")
+	}
+}
+
+func TestLoadQuotaRejectsNonPositiveLimit(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_QUOTA_LIMIT", "0")
+
+	chdir(t, t.TempDir())
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want an error for RATELIMIT_QUOTA_LIMIT=0")
+	}
+}
+
+// A sub-millisecond window truncates to a zero refill rate, leaving a bucket
+// that never refills — worse than no limiter, because it locks every caller out.
+func TestLoadQuotaRejectsSubMillisecondWindow(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_QUOTA_WINDOW", "100us")
+
+	chdir(t, t.TempDir())
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want an error for a sub-millisecond quota window")
+	}
+}
+
+// A disabled quota should not force its numbers to stay meaningful.
+func TestLoadQuotaValidationSkippedWhenDisabled(t *testing.T) {
+	baseEnv(t)
+	requiredEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("RATELIMIT_QUOTA_ENABLED", "false")
+	t.Setenv("RATELIMIT_QUOTA_LIMIT", "0")
+
+	chdir(t, t.TempDir())
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() error = %v, want nil when quotas are disabled", err)
+	}
+}
+
+// TestLoadLaunchCapsValidation table-drives LAUNCH_PER_USER_DEPOSIT_CAP /
+// LAUNCH_GLOBAL_TVL_CAP parsing (nester CodeRabbit finding): blank/"0" must
+// disable the cap silently, a valid positive value must be accepted, and a
+// negative or malformed value must fail Load() rather than silently
+// disabling the cap.
+func TestLoadLaunchCapsValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{name: "blank disables cap", value: "", wantErr: false},
+		{name: "zero disables cap", value: "0", wantErr: false},
+		{name: "valid positive enables cap", value: "1000.50", wantErr: false},
+		{name: "negative value errors", value: "-100", wantErr: true},
+		{name: "malformed value errors", value: "not-a-number", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run("per_user/"+tt.name, func(t *testing.T) {
+			baseEnv(t)
+			requiredEnv(t)
+			t.Setenv("APP_ENV", "development")
+			// Clear both cap env vars before setting the one this case
+			// actually exercises, so a case can't inherit a leftover value
+			// set by a previous subtest for the other cap (nester CodeRabbit
+			// post-rebase finding: order-dependent flakiness).
+			t.Setenv("LAUNCH_PER_USER_DEPOSIT_CAP", "")
+			t.Setenv("LAUNCH_GLOBAL_TVL_CAP", "")
+			t.Setenv("LAUNCH_PER_USER_DEPOSIT_CAP", tt.value)
+			chdir(t, t.TempDir())
+
+			_, err := Load()
+			if tt.wantErr && err == nil {
+				t.Fatalf("Load() error = nil, want an error for LAUNCH_PER_USER_DEPOSIT_CAP=%q", tt.value)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("Load() error = %v, want nil for LAUNCH_PER_USER_DEPOSIT_CAP=%q", err, tt.value)
+			}
+		})
+
+		t.Run("global/"+tt.name, func(t *testing.T) {
+			baseEnv(t)
+			requiredEnv(t)
+			t.Setenv("APP_ENV", "development")
+			// See the matching comment in the per_user subtest above.
+			t.Setenv("LAUNCH_PER_USER_DEPOSIT_CAP", "")
+			t.Setenv("LAUNCH_GLOBAL_TVL_CAP", "")
+			t.Setenv("LAUNCH_GLOBAL_TVL_CAP", tt.value)
+			chdir(t, t.TempDir())
+
+			_, err := Load()
+			if tt.wantErr && err == nil {
+				t.Fatalf("Load() error = nil, want an error for LAUNCH_GLOBAL_TVL_CAP=%q", tt.value)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("Load() error = %v, want nil for LAUNCH_GLOBAL_TVL_CAP=%q", err, tt.value)
+			}
+		})
+	}
+}
+
+// TestLoadLaunchCapWarnThresholdsValidation table-drives
+// LAUNCH_CAP_WARN_THRESHOLDS_PCT parsing (nester CodeRabbit post-rebase
+// finding): every threshold must be in 1..100 and the list must be strictly
+// increasing, checked at Load() time rather than silently accepted.
+func TestLoadLaunchCapWarnThresholdsValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{name: "default-shaped ascending pair", value: "80,90", wantErr: false},
+		{name: "single threshold", value: "50", wantErr: false},
+		{name: "empty disables warnings", value: "", wantErr: false},
+		{name: "zero is out of range", value: "0,90", wantErr: true},
+		{name: "over 100 is out of range", value: "80,101", wantErr: true},
+		{name: "duplicate values not strictly increasing", value: "80,80", wantErr: true},
+		{name: "descending order rejected", value: "90,80", wantErr: true},
+		{name: "non-integer token rejected", value: "80,abc", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseEnv(t)
+			requiredEnv(t)
+			t.Setenv("APP_ENV", "development")
+			t.Setenv("LAUNCH_PER_USER_DEPOSIT_CAP", "")
+			t.Setenv("LAUNCH_GLOBAL_TVL_CAP", "")
+			t.Setenv("LAUNCH_CAP_WARN_THRESHOLDS_PCT", tt.value)
+			chdir(t, t.TempDir())
+
+			_, err := Load()
+			if tt.wantErr && err == nil {
+				t.Fatalf("Load() error = nil, want an error for LAUNCH_CAP_WARN_THRESHOLDS_PCT=%q", tt.value)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("Load() error = %v, want nil for LAUNCH_CAP_WARN_THRESHOLDS_PCT=%q", err, tt.value)
+			}
+		})
+	}
 }

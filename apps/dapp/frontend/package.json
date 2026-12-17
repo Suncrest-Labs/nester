@@ -7,7 +7,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "lint:security": "eslint --no-config-lookup --config eslint.security.mjs .",
     "test:a11y": "playwright test tests/accessibility.spec.ts",
+    "test:perf": "lhci autorun",
+    "test:e2e": "playwright test --grep-invert @mainnet",
+    "test:e2e:mainnet": "playwright test tests/mainnet.spec.ts",
+    "test:ws": "playwright test tests/websocket-reconnect.spec.ts",
+    "test:smoke": "SMOKE_TEST=1 playwright test tests/smoke.spec.ts --run",
+    "test:smoke:watch": "SMOKE_TEST=1 playwright test tests/smoke.spec.ts",
+    "test:smoke:debug": "SMOKE_TEST=1 PWDEBUG=1 playwright test tests/smoke.spec.ts --headed",
+    "test:e2e:testnet": "playwright test tests/deposit-withdraw.spec.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
@@ -21,9 +30,10 @@
     "@tanstack/react-query": "^5.100.5",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "decimal.js": "^10.4.3",
     "framer-motion": "^12.0.0",
     "lucide-react": "^0.474.0",
-    "next": "16.1.7",
+    "next": "16.4.3",
     "next-auth": "^4.24.7",
     "react": "19.0.0",
     "react-dom": "19.0.0",
@@ -33,8 +43,9 @@
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^2.6.0",
     "zod": "^4.3.6",
-    "jspdf": "^2.5.1",
-    "jspdf-autotable": "^3.5.28"
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.8",
+    "@sentry/nextjs": "^11.0.0"
   },
   "overrides": {
     "defu": ">=6.1.5"
@@ -51,14 +62,15 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "axe-core": "^4.10.2",
+    "@lhci/cli": "^0.14.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/coverage-v8": "^3.0.5",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9",
-    "eslint-config-next": "16.1.7",
+    "eslint-config-next": "16.4.3",
     "eslint-plugin-security": "^3.0.0",
     "jsdom": "^26.0.0",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.12"
   }
 }

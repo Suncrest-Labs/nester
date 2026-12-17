@@ -5,34 +5,48 @@ import {
   TransactionBuilder,
   BASE_FEE,
   nativeToScVal,
+  scValToNative,
   Address,
   Operation,
 } from "@stellar/stellar-sdk";
 
 import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
+import { readNetworkId } from "@/lib/storageKeys";
+import { assertValidContractId, getContractId } from "@/lib/contracts";
+import { depositAmountToStroops } from "@/lib/decimal";
+import { applySlippage, resolveFreshQuote, type TimedQuote } from "@/lib/slippage";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-const getCurrentNetwork = () => {
-  if (typeof window !== "undefined") {
-    const savedNetwork = localStorage.getItem("nester_network_id");
-    if (savedNetwork && (savedNetwork === "testnet" || savedNetwork === "mainnet")) {
-      return NETWORKS[savedNetwork];
-    }
-  }
-  return DEFAULT_NETWORK;
+/**
+ * Resolve the active network. Exported so every module that builds or signs a
+ * transaction agrees on it: a builder reading a different source than the
+ * signer produces a transaction signed for the wrong passphrase.
+ *
+ * Routed through safeStorage (#1233) rather than raw localStorage: a
+ * throwing storage accessor (private browsing, full quota) must fall back to
+ * the safe explicit DEFAULT_NETWORK, never leave this undefined or crash the
+ * caller — every deposit/withdraw transaction is built against this value.
+ */
+export const getCurrentNetwork = () => {
+  const savedNetwork = readNetworkId();
+  return savedNetwork ? NETWORKS[savedNetwork] : DEFAULT_NETWORK;
 };
 
-// These are set via environment variables so the contracts can be swapped
-// without code changes when moving from testnet to mainnet.
-export const VAULT_CONTRACT_ID =
-  process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID ?? "";
+/**
+ * Validity window for built transactions. Hardware wallets, WalletConnect and
+ * mobile signers routinely need well over 30s, so keep this generous.
+ */
+export const TX_TIMEOUT_SECONDS = 180;
 
-export const VAULT_XLM_CONTRACT_ID =
-  process.env.NEXT_PUBLIC_VAULT_XLM_CONTRACT_ID ?? "";
+// Contract addresses come from lib/contracts.ts, which validates them and
+// never substitutes "" for a missing value (#1094). These resolve to null when
+// unconfigured; a caller that must have one calls requireContractId instead.
+export const VAULT_CONTRACT_ID = getContractId("vault");
 
-export const USDC_CONTRACT_ID =
-  process.env.NEXT_PUBLIC_USDC_CONTRACT_ID ?? "";
+export const VAULT_XLM_CONTRACT_ID = getContractId("vaultXlm");
+
+export const USDC_CONTRACT_ID = getContractId("usdc");
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -41,20 +55,30 @@ export interface DepositParams {
   walletAddress: string;
   /** Vault contract ID on Soroban. */
   contractId: string;
-  /** Amount in USDC/XLM (human-readable, e.g. 100.50). Converted to stroops internally. */
-  amount: number;
+  /**
+   * Amount as bigint stroops, or a decimal string in whole units (e.g. "0.3",
+   * at most 7 decimals). Numbers are not accepted: float * 1e7 misrounds.
+   */
+  amount: bigint | string;
+  /**
+   * Minimum vault shares the user accepts (slippage guard), in the contract's
+   * share units. Derived from preview_deposit minus the user's tolerance.
+   */
+  minSharesOut: bigint;
 }
+
+export type DepositQuoteParams = Omit<DepositParams, "minSharesOut">;
 
 export interface WithdrawParams {
   walletAddress: string;
   contractId: string;
-  /** Number of nVault shares to burn. */
-  shares: number;
+  /** Number of nVault shares to burn (as bigint stroops or number). */
+  shares: bigint | number;
   /**
-   * Minimum underlying assets to receive (slippage guard). Defaults to 0.
+   * Minimum underlying assets to receive in stroops (slippage guard). Defaults to 0.
    * Pass a non-zero value to reject withdrawals where the exchange rate slips too far.
    */
-  minAssetsOut?: number;
+  minAssetsOut?: bigint | number;
 }
 
 export interface BuiltTransaction {
@@ -107,12 +131,53 @@ export class TransactionFailedError extends Error {
 }
 
 /**
+ * Thrown when the wallet's network does not match the app's configured network.
+ */
+export class NetworkMismatchError extends Error {
+  constructor(walletNetwork: string, appNetwork: string) {
+    super(`Wallet is on ${walletNetwork} but the app is on ${appNetwork}. Please switch your wallet network.`);
+    this.name = "NetworkMismatchError";
+  }
+}
+
+/**
+ * Thrown when the wallet disconnects between building and signing a transaction.
+ */
+export class WalletDisconnectedError extends Error {
+  constructor() {
+    super("Wallet disconnected. Please reconnect your wallet and try again.");
+    this.name = "WalletDisconnectedError";
+  }
+}
+
+/**
  * Thrown when the submission times out waiting for ledger confirmation.
  */
 export class TransactionTimeoutError extends Error {
   constructor() {
     super("Transaction timed out waiting for on-chain confirmation.");
     this.name = "TransactionTimeoutError";
+  }
+}
+
+/**
+ * Thrown when the wallet is on a different network than the dapp.
+ */
+export class WalletNetworkMismatchError extends Error {
+  constructor(public readonly expectedNetworkName: string) {
+    super(`Switch your wallet to ${expectedNetworkName}`);
+    this.name = "WalletNetworkMismatchError";
+  }
+}
+
+/**
+ * Thrown when the transaction's time bounds elapsed before it could be
+ * submitted (e.g. slow hardware/mobile signing, or a txTooLate rejection).
+ */
+export class TransactionExpiredError extends Error {
+  constructor() {
+    super("Signing took too long, try again");
+    this.name = "TransactionExpiredError";
   }
 }
 
@@ -141,10 +206,13 @@ function stroopsToXlm(stroops: bigint): number {
  * Estimate Stellar network fee for a deposit via simulateTransaction.
  */
 export async function estimateDepositFee(
-  params: DepositParams
+  params: DepositQuoteParams & { minSharesOut?: bigint }
 ): Promise<NetworkFeeEstimate> {
   try {
-    const { transaction } = await buildDepositTransaction(params);
+    const { transaction } = await buildDepositTransaction({
+      minSharesOut: BigInt(0),
+      ...params,
+    });
     const total = BigInt(transaction.fee) || BigInt(BASE_FEE);
     return { feeStroops: total, feeXlm: stroopsToXlm(total), available: true };
   } catch (err) {
@@ -153,6 +221,53 @@ export async function estimateDepositFee(
       feeXlm: 0,
       available: false,
       error: err instanceof Error ? err.message : "Fee estimation unavailable",
+    };
+  }
+}
+
+/**
+ * Preview expected vault shares for a deposit amount, via the vault
+ * contract's read-only `preview_deposit` (Issue #1129) — simulated against
+ * the live contract instead of assuming a 1:1 amount-to-shares ratio.
+ */
+export async function previewDeposit(params: DepositQuoteParams): Promise<{
+  sharesExpected: bigint;
+  available: boolean;
+  error?: string;
+}> {
+  try {
+    const { walletAddress, contractId, amount: rawAmount } = params;
+    const network = getCurrentNetwork();
+    const server = getServer(network.rpcUrl);
+    const account = await server.getAccount(walletAddress);
+
+    const amountStroops = depositAmountToStroops(rawAmount);
+
+    const contract = new Contract(assertValidContractId(contractId, "vault contract"));
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(
+        contract.call("preview_deposit", nativeToScVal(amountStroops, { type: "i128" }))
+      )
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (SorobanRpc.Api.isSimulationError(sim)) {
+      throw new TransactionFailedError(
+        (sim as SorobanRpc.Api.SimulateTransactionErrorResponse).error
+      );
+    }
+    const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result;
+    const sharesExpected: bigint = result ? BigInt(scValToNative(result.retval)) : BigInt(0);
+    return { sharesExpected, available: true };
+  } catch (err) {
+    return {
+      sharesExpected: BigInt(0),
+      available: false,
+      error: err instanceof Error ? err.message : "Deposit preview unavailable",
     };
   }
 }
@@ -223,22 +338,23 @@ async function simulateAndAssemble(
 /**
  * Build a Soroban `deposit` contract invocation transaction.
  *
- * The vault contract's `deposit(user, amount)` function is called.
- * Amount is converted from human-readable value to stroops (7 decimal places).
+ * The vault contract's `deposit(user, amount, min_shares_out)` function is
+ * called. Amount is bigint stroops or a decimal string, parsed without
+ * floating point.
  */
 export async function buildDepositTransaction(
   params: DepositParams,
   options?: { onRestoreNeeded?: () => void }
 ): Promise<BuiltTransaction> {
-  const { walletAddress, contractId, amount } = params;
+  const { walletAddress, contractId, amount: rawAmount, minSharesOut } = params;
   const network = getCurrentNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
 
-  const amountStroops = BigInt(Math.round(amount * 10_000_000));
+  const amountStroops = depositAmountToStroops(rawAmount);
 
-  const contract = new Contract(contractId);
+  const contract = new Contract(assertValidContractId(contractId, "vault contract"));
 
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE,
@@ -248,10 +364,11 @@ export async function buildDepositTransaction(
       contract.call(
         "deposit",
         new Address(walletAddress).toScVal(),
-        nativeToScVal(amountStroops, { type: "i128" })
+        nativeToScVal(amountStroops, { type: "i128" }),
+        nativeToScVal(minSharesOut, { type: "i128" })
       )
     )
-    .setTimeout(30)
+    .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
 
   const assembled = await simulateAndAssemble(tx, server, walletAddress, network, options?.onRestoreNeeded, async () => {
@@ -278,21 +395,28 @@ export async function buildDepositTransaction(
  * Build a Soroban `withdraw` contract invocation transaction.
  *
  * The vault contract's `withdraw(from, shares)` function is called.
+ * Amounts can be provided as bigint stroops (recommended) or as human-readable numbers.
  */
 export async function buildWithdrawTransaction(
   params: WithdrawParams,
   options?: { onRestoreNeeded?: () => void }
 ): Promise<BuiltTransaction> {
-  const { walletAddress, contractId, shares, minAssetsOut = 0 } = params;
+  const { walletAddress, contractId, shares: rawShares, minAssetsOut: rawMinAssets = 0 } = params;
   const network = getCurrentNetwork();
 
   const server = getServer(network.rpcUrl);
   const account = await server.getAccount(walletAddress);
 
-  const sharesStroops = BigInt(Math.round(shares * 10_000_000));
-  const minAssetsStroops = BigInt(Math.round(minAssetsOut * 10_000_000));
+  // Convert amounts to stroops if they're numbers
+  const sharesStroops = typeof rawShares === "bigint"
+    ? rawShares
+    : BigInt(Math.round(Number(rawShares) * 10_000_000));
 
-  const contract = new Contract(contractId);
+  const minAssetsStroops = typeof rawMinAssets === "bigint"
+    ? rawMinAssets
+    : BigInt(Math.round(Number(rawMinAssets) * 10_000_000));
+
+  const contract = new Contract(assertValidContractId(contractId, "vault contract"));
 
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE,
@@ -306,7 +430,7 @@ export async function buildWithdrawTransaction(
         nativeToScVal(minAssetsStroops, { type: "i128" })
       )
     )
-    .setTimeout(30)
+    .setTimeout(TX_TIMEOUT_SECONDS)
     .build();
 
   const assembled = await simulateAndAssemble(tx, server, walletAddress, network, options?.onRestoreNeeded, async () => {
@@ -333,22 +457,122 @@ export async function buildWithdrawTransaction(
 // ── Wallet signing ────────────────────────────────────────────────────────────
 
 /**
+ * Compare the connected wallet's network with the dapp's selected network.
+ * Wallets that cannot report their network are not blocked.
+ *
+ * @throws {WalletNetworkMismatchError} on a definite passphrase mismatch.
+ */
+export async function assertWalletOnDappNetwork(): Promise<void> {
+  const { StellarWalletsKit } = await import("@creit.tech/stellar-wallets-kit");
+
+  const walletModule = StellarWalletsKit.selectedModule;
+  if (!walletModule || typeof walletModule.getNetwork !== "function") return;
+
+  let walletPassphrase: string | undefined;
+  try {
+    walletPassphrase = (await walletModule.getNetwork())?.networkPassphrase;
+  } catch {
+    return;
+  }
+
+  const network = getCurrentNetwork();
+  if (walletPassphrase && walletPassphrase !== network.networkPassphrase) {
+    throw new WalletNetworkMismatchError(network.name);
+  }
+}
+
+/**
+ * Sign a freshly built transaction. If the signer takes so long that the
+ * transaction's time bounds have passed, rebuild (and re-simulate) once and ask
+ * for a new signature.
+ *
+ * @throws {TransactionExpiredError} if the rebuilt transaction also expires.
+ */
+export async function signWithExpiryRebuild(
+  build: () => Promise<{ xdr: string; transaction: { timeBounds?: { maxTime: string } } }>,
+  sign: (xdr: string) => Promise<string>
+): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const built = await build();
+    const signed = await sign(built.xdr);
+    const maxTime = Number(built.transaction.timeBounds?.maxTime ?? 0);
+    if (!maxTime || Math.floor(Date.now() / 1000) < maxTime) return signed;
+  }
+  throw new TransactionExpiredError();
+}
+
+function isTxTooLate(errorResult: unknown): boolean {
+  try {
+    const code = (
+      errorResult as { result: () => { switch: () => { name: string } } }
+    )
+      .result()
+      .switch().name;
+    return code === "txTooLate";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Request the user to sign a transaction via stellar-wallets-kit.
  * Returns the signed XDR string.
  *
  * @throws {UserRejectedError} if the user dismisses the wallet popup.
  */
 export async function signTransaction(txXdr: string): Promise<string> {
+  await assertWalletOnDappNetwork();
+
   const { StellarWalletsKit } = await import("@creit.tech/stellar-wallets-kit");
 
   const walletModule = StellarWalletsKit.selectedModule;
   if (!walletModule) {
-    throw new Error(
-      "No Stellar wallet connected. Please connect a wallet and try again."
-    );
+    throw new WalletDisconnectedError();
   }
 
   const network = getCurrentNetwork();
+
+  // Confirm the wallet is still connected (#1099). A locked, closed, or
+  // switched-account wallet surfaces as getAddress() throwing, so a failure
+  // here IS the disconnect case and must not be swallowed.
+  try {
+    const { address: currentAddress } = await walletModule.getAddress();
+    if (!currentAddress) {
+      throw new WalletDisconnectedError();
+    }
+  } catch (err) {
+    if (err instanceof WalletDisconnectedError) throw err;
+    throw new WalletDisconnectedError();
+  }
+
+  // Network mismatch check (#1095). Compare the wallet's actual network
+  // against the one the transaction was built for. Signing a testnet
+  // transaction while the wallet is on mainnet (or the reverse) means the
+  // user approves something other than what they were shown.
+  //
+  // getNetwork() is not implemented by every wallet module; when it is
+  // absent we cannot verify and deliberately proceed rather than blocking
+  // signing on wallets that simply do not expose it.
+  const getNetwork = (
+    walletModule as unknown as {
+      getNetwork?: () => Promise<{ networkPassphrase?: string; network?: string }>;
+    }
+  ).getNetwork;
+
+  if (typeof getNetwork === "function") {
+    let walletPassphrase: string | undefined;
+    try {
+      const net = await getNetwork.call(walletModule);
+      walletPassphrase = net?.networkPassphrase;
+    } catch {
+      // Treat an unreadable network as unverifiable rather than mismatched.
+      walletPassphrase = undefined;
+    }
+
+    if (walletPassphrase && walletPassphrase !== network.networkPassphrase) {
+      throw new NetworkMismatchError(walletPassphrase, network.networkPassphrase);
+    }
+  }
 
   let result: { signedTxXdr: string };
   try {
@@ -371,6 +595,21 @@ export async function signTransaction(txXdr: string): Promise<string> {
   return result.signedTxXdr;
 }
 
+// ── Progress ─────────────────────────────────────────────────────────────────
+
+/** Steps a vault transaction goes through, in order (#1757). */
+export const TX_STAGES = ["simulate", "sign", "submit", "confirmed"] as const;
+export type TxStage = (typeof TX_STAGES)[number];
+
+export interface TxProgress {
+  stage: TxStage;
+  txHash?: string;
+  /** stellar.expert link, present once the transaction has been submitted. */
+  explorerUrl?: string;
+}
+
+export type OnTxProgress = (progress: TxProgress) => void;
+
 // ── Submission + polling ──────────────────────────────────────────────────────
 
 const POLL_INTERVAL_MS = 2_000;
@@ -384,22 +623,30 @@ const MAX_POLL_ATTEMPTS = 15; // 30 seconds total
  * @throws {TransactionTimeoutError} if confirmation is not received in time.
  */
 export async function submitTransaction(
-  signedXdr: string
+  signedXdr: string,
+  onProgress?: OnTxProgress
 ): Promise<TransactionReceipt> {
   const network = getCurrentNetwork();
   const server = getServer(network.rpcUrl);
+
+  onProgress?.({ stage: "submit" });
 
   // Re-parse from signed XDR so we have a Transaction object to submit
   const tx = new Transaction(signedXdr, network.networkPassphrase);
   const sendResult = await server.sendTransaction(tx);
 
   if (sendResult.status === "ERROR") {
+    if (isTxTooLate(sendResult.errorResult)) {
+      throw new TransactionExpiredError();
+    }
     throw new TransactionFailedError(
       sendResult.errorResult?.toXDR("base64") ?? "unknown error"
     );
   }
 
   const txHash = sendResult.hash;
+  const expertUrl = `${network.stellarExpertUrl}/tx/${txHash}`;
+  onProgress?.({ stage: "submit", txHash, explorerUrl: expertUrl });
 
   // Poll for confirmation
   for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
@@ -408,6 +655,7 @@ export async function submitTransaction(
     const getResult = await server.getTransaction(txHash);
 
     if (getResult.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+      onProgress?.({ stage: "confirmed", txHash, explorerUrl: expertUrl });
       return {
         txHash,
         explorerUrl: `${network.explorerUrl}/tx/${txHash}`,
@@ -429,6 +677,27 @@ export async function submitTransaction(
 
 // ── High-level vault flows ───────────────────────────────────────────────────
 
+/**
+ * Minimum shares to accept for a deposit: preview_deposit minus the user's
+ * slippage tolerance. Re-quotes when the cached preview is older than
+ * QUOTE_MAX_AGE_MS so a stale quote is never signed. Throws when no live quote
+ * can be obtained rather than falling back to an unbounded deposit.
+ */
+export async function resolveDepositMinSharesOut(
+  params: DepositQuoteParams,
+  slippageBps: number,
+  cached?: TimedQuote<bigint> | null
+): Promise<{ minSharesOut: bigint; quote: TimedQuote<bigint> }> {
+  const quote = await resolveFreshQuote(cached, async () => {
+    const preview = await previewDeposit(params);
+    if (!preview.available) {
+      throw new Error("Unable to fetch a current deposit quote. Please try again.");
+    }
+    return preview.sharesExpected;
+  });
+  return { minSharesOut: applySlippage(quote.value, slippageBps), quote };
+}
+
 function isRealContractId(id: string): boolean {
   return /^C[A-Z0-9]{55}$/.test(id);
 }
@@ -438,17 +707,28 @@ export async function executeVaultDeposit(params: {
   vaultId: string;
   contractId: string;
   asset: "USDC" | "XLM";
-  amount: number;
+  amount: bigint | string;
+  minSharesOut: bigint;
+  onProgress?: OnTxProgress;
 }): Promise<TransactionReceipt> {
-  const { walletAddress, contractId, amount } = params;
+  const { walletAddress, contractId, amount, minSharesOut, onProgress } = params;
 
   if (!isRealContractId(contractId)) {
     throw new Error("Vault is not yet live. Deposits are currently disabled.");
   }
 
-  const { xdr } = await buildDepositTransaction({ walletAddress, contractId, amount });
-  const signedXdr = await signTransaction(xdr);
-  return submitTransaction(signedXdr);
+  await assertWalletOnDappNetwork();
+  const signedXdr = await signWithExpiryRebuild(
+    () => {
+      onProgress?.({ stage: "simulate" });
+      return buildDepositTransaction({ walletAddress, contractId, amount, minSharesOut });
+    },
+    (xdr) => {
+      onProgress?.({ stage: "sign" });
+      return signTransaction(xdr);
+    }
+  );
+  return submitTransaction(signedXdr, onProgress);
 }
 
 export async function executeVaultWithdraw(params: {
@@ -457,17 +737,27 @@ export async function executeVaultWithdraw(params: {
   contractId: string;
   asset: "USDC" | "XLM";
   shares: number;
-  minAssetsOut?: number;
+  minAssetsOut?: bigint | number;
+  onProgress?: OnTxProgress;
 }): Promise<TransactionReceipt> {
-  const { walletAddress, contractId, shares, minAssetsOut } = params;
+  const { walletAddress, contractId, shares, minAssetsOut, onProgress } = params;
 
   if (!isRealContractId(contractId)) {
     throw new Error("Vault is not yet live. Withdrawals are currently disabled.");
   }
 
-  const { xdr } = await buildWithdrawTransaction({ walletAddress, contractId, shares, minAssetsOut });
-  const signedXdr = await signTransaction(xdr);
-  return submitTransaction(signedXdr);
+  await assertWalletOnDappNetwork();
+  const signedXdr = await signWithExpiryRebuild(
+    () => {
+      onProgress?.({ stage: "simulate" });
+      return buildWithdrawTransaction({ walletAddress, contractId, shares, minAssetsOut });
+    },
+    (xdr) => {
+      onProgress?.({ stage: "sign" });
+      return signTransaction(xdr);
+    }
+  );
+  return submitTransaction(signedXdr, onProgress);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

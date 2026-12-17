@@ -19,6 +19,9 @@
 
 #![no_std]
 
+soroban_sdk::contractmeta!(key = "name", val = "NesterContract");
+soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, BytesN, Env,
     Symbol,
@@ -125,8 +128,14 @@ impl NesterContract {
         AccessControl::initialize(&env, &admin);
 
         let s = env.storage().instance();
-        s.set(&DataKey::Contract(ContractKind::VaultUsdc), &config.vault_usdc);
-        s.set(&DataKey::Contract(ContractKind::VaultXlm), &config.vault_xlm);
+        s.set(
+            &DataKey::Contract(ContractKind::VaultUsdc),
+            &config.vault_usdc,
+        );
+        s.set(
+            &DataKey::Contract(ContractKind::VaultXlm),
+            &config.vault_xlm,
+        );
         s.set(
             &DataKey::Contract(ContractKind::VaultTokenUsdc),
             &config.vault_token_usdc,
@@ -174,11 +183,7 @@ impl NesterContract {
         require_initialized(&env);
         AccessControl::require_role(&env, &admin, Role::Admin);
 
-        let version: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::Version)
-            .unwrap_or(1);
+        let version: u32 = env.storage().instance().get(&DataKey::Version).unwrap_or(1);
         let next_version = version + 1;
         env.storage()
             .instance()
@@ -193,12 +198,7 @@ impl NesterContract {
     // ── Protocol contract registry ────────────────────────────────────────────
 
     /// Update a single protocol contract reference. Admin-only.
-    pub fn update_contract(
-        env: Env,
-        admin: Address,
-        kind: ContractKind,
-        new_address: Address,
-    ) {
+    pub fn update_contract(env: Env, admin: Address, kind: ContractKind, new_address: Address) {
         admin.require_auth();
         require_initialized(&env);
         AccessControl::require_role(&env, &admin, Role::Admin);
@@ -260,10 +260,7 @@ impl NesterContract {
     }
 
     pub fn version(env: Env) -> u32 {
-        env.storage()
-            .instance()
-            .get(&DataKey::Version)
-            .unwrap_or(0)
+        env.storage().instance().get(&DataKey::Version).unwrap_or(0)
     }
 
     // ── Access control ────────────────────────────────────────────────────────

@@ -56,7 +56,7 @@ type transactionView struct {
 }
 
 type listTransactionsData struct {
-	Data       []transactionView    `json:"data"`
+	Data       []transactionView     `json:"data"`
 	Pagination transactionPagination `json:"pagination"`
 }
 
@@ -123,13 +123,10 @@ func (h *TransactionHandler) listTransactions(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	limit := 20
-	if raw := q.Get("limit"); raw != "" {
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit <= 0 {
-			response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("limit must be a positive integer"))
-			return
-		}
+	limit, err := parseLimit(r, defaultTransactionListLimit, maxTransactionListLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	offset := 0
@@ -209,7 +206,9 @@ func (h *TransactionHandler) createTransaction(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if v.UserID.String() != user.ID {
-			response.WriteJSON(w, http.StatusForbidden, response.Err(http.StatusForbidden, "FORBIDDEN", "forbidden"))
+			// 404, not 403 — see #1101. Answering 403 confirms the vault
+			// exists to a caller who does not own it.
+			response.WriteJSON(w, http.StatusNotFound, response.NotFound("vault"))
 			return
 		}
 	}
@@ -223,10 +222,9 @@ func (h *TransactionHandler) createTransaction(w http.ResponseWriter, r *http.Re
 	validTypes := map[string]bool{
 		string(transaction.TypeDeposit):    true,
 		string(transaction.TypeWithdrawal): true,
-		string(transaction.TypeSettlement): true,
 	}
 	if !validTypes[req.Type] {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("type must be one of: deposit, withdrawal, settlement"))
+		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("type must be one of: deposit, withdrawal"))
 		return
 	}
 
@@ -276,7 +274,9 @@ func (h *TransactionHandler) getTransactionByHash(w http.ResponseWriter, r *http
 			return
 		}
 		if v.UserID.String() != user.ID {
-			response.WriteJSON(w, http.StatusForbidden, response.Err(http.StatusForbidden, "FORBIDDEN", "forbidden"))
+			// 404, not 403 — see #1101. Answering 403 confirms the vault
+			// exists to a caller who does not own it.
+			response.WriteJSON(w, http.StatusNotFound, response.NotFound("vault"))
 			return
 		}
 	}
@@ -292,6 +292,12 @@ func (h *TransactionHandler) writeDomainError(w http.ResponseWriter, r *http.Req
 		errors.Is(err, transaction.ErrInvalidStatus),
 		errors.Is(err, transaction.ErrInvalidType):
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
+	// Confirming a transaction reaches Horizon through the breaker-wrapped
+	// client, so an upstream outage surfaces here. Without this it fell to
+	// the default and answered 500, which reads as "the API is broken" for
+	// what is a retriable upstream condition (#1086).
+	case isUpstreamUnavailable(err):
+		writeUpstreamUnavailable(w, err)
 	default:
 		logpkg.FromContext(r.Context()).Error("transaction handler failed", "error", err.Error())
 		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error"))

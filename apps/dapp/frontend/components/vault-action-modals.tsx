@@ -1,8 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useStellarFeeEstimate } from "@/hooks/useStellarFeeEstimate";
+import { useDepositPreview } from "@/hooks/useDepositPreview";
+import { useSlippage } from "@/hooks/useSlippage";
+import { useQuoteTimestamp } from "@/hooks/useQuoteTimestamp";
+import { SlippageControl } from "@/components/slippage-control";
+import { applySlippage, applySlippageToAmount, minReceivedUnits, resolveFreshQuote } from "@/lib/slippage";
+import { ReportProblemButton } from "@/components/report-problem-button";
+import { TransactionProgress } from "@/components/vault/transaction-progress";
 import { NetworkFeeDisplay } from "@/components/stellar/NetworkFeeEstimate";
 import { useTokenPrices } from "@/hooks/useTokenPrices";
 import { motion, AnimatePresence } from "framer-motion";
@@ -10,6 +17,7 @@ import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { validateAmount } from "@/lib/validation";
+import { parseAmountToStroops, formatStroopsToDisplay } from "@/lib/decimal";
 import {
     AlertCircle,
     CheckCircle2,
@@ -26,18 +34,26 @@ import {
     type PortfolioPosition,
 } from "@/components/portfolio-provider";
 import {
+    assertWalletOnDappNetwork,
     buildDepositTransaction,
     buildWithdrawTransaction,
+    resolveDepositMinSharesOut,
     signTransaction,
     submitTransaction,
     UserRejectedError,
     TransactionFailedError,
     TransactionTimeoutError,
+    NetworkMismatchError,
+    WalletDisconnectedError,
+    type TxProgress,
 } from "@/lib/stellar/transaction";
 import { cn } from "@/lib/utils";
 import { type VaultContract as VaultDefinition, type SupportedAsset, vaultContracts as vaultDefinitions, getVaultContractById as getVaultById } from "@/lib/vault-contracts";
+import { requireContractId } from "@/lib/contracts";
+import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 import { useWallet } from "@/components/wallet-provider";
 import { useNetwork } from "@/hooks/useNetwork";
+import Decimal from "decimal.js";
 
 type ActionState = "input" | "confirming" | "submitting" | "success" | "error";
 
@@ -46,6 +62,31 @@ function formatCurrency(amount: number) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     });
+}
+
+// Share counts and share prices need more precision than a 2-decimal
+// currency amount, or a MAX withdrawal's "all shares" figure would read as
+// rounded when it is exact (#1730).
+function formatShares(shares: number) {
+    return shares.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 7,
+    });
+}
+
+function formatSharePrice(price: number) {
+    return price.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
+    });
+}
+
+function floorAssetAmount(amount: number, decimals = 7): string {
+    const stroops = new Decimal(amount.toString())
+        .times(new Decimal(10).pow(decimals))
+        .floor()
+        .toFixed(0);
+    return formatStroopsToDisplay(BigInt(stroops), decimals);
 }
 
 function ModalShell({
@@ -131,6 +172,7 @@ export function DepositModal({
     const [selectedAsset, setSelectedAsset] = useState<SupportedAsset>(
         vault?.supportedAssets?.[0] ?? "USDC"
     );
+    const submittingRef = useRef(false);
 
     // Reset selected asset when vault changes
     const assets = vault?.supportedAssets ?? ["USDC"];
@@ -163,19 +205,29 @@ export function DepositModal({
     });
 
     const amountInput = watch("amount");
-    const amount = Number(amountInput) || 0;
+    const amountStroops = useMemo(() => {
+        if (!amountInput || !vault) return null;
+        const result = parseAmountToStroops(amountInput, 6); // USDC has 6 decimals
+        return result.valid ? result.stroops : null;
+    }, [amountInput, vault]);
+
+    const amount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
     const [showLargeWarning, setShowLargeWarning] = useState(false);
     const [restoreNotice, setRestoreNotice] = useState("");
     const { prices: tokenPrices } = useTokenPrices();
 
     const depositFeeParams = useMemo(() => {
-        if (!vault || !address || amount <= 0) return null;
+        if (!vault || !address || amount <= 0 || !amountStroops) return null;
         const contractId =
             selectedAsset === "XLM"
                 ? vault.contractXlmAddress || vault.contractAddress
                 : vault.contractAddress;
-        return { walletAddress: address, contractId, amount };
-    }, [vault, address, amount, selectedAsset]);
+        // An unconfigured vault has no address to estimate against (#1094).
+        // Previously this passed "" and the estimate failed inside the SDK
+        // with nothing pointing at the missing environment variable.
+        if (!contractId) return null;
+        return { walletAddress: address, contractId, amount: amountStroops };
+    }, [vault, address, amount, amountStroops, selectedAsset]);
 
     const { estimate: depositFee, loading: depositFeeLoading } = useStellarFeeEstimate(
         "deposit",
@@ -183,9 +235,25 @@ export function DepositModal({
         open && state === "input" && amount > 0
     );
 
+    // Issue #1129: simulated expected shares via the vault's preview_deposit,
+    // instead of assuming a 1:1 amount-to-shares ratio.
+    const { preview: depositPreview, loading: depositPreviewLoading } = useDepositPreview(
+        depositFeeParams,
+        open && state === "input" && amount > 0
+    );
+
+    const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
+    const minSharesReceived =
+        depositPreview?.available && depositPreview.sharesExpected > BigInt(0)
+            ? Number(formatStroopsToDisplay(applySlippage(depositPreview.sharesExpected, slippageBps), 6))
+            : null;
+
     const canSubmit = !!vault && !!address && isValid && amount > 0;
     const estimatedYield = vault ? amount * vault.apy : 0;
-    const sharesReceived = amount;
+    const sharesReceived =
+        depositPreview?.available && depositPreview.sharesExpected > BigInt(0)
+            ? Number(formatStroopsToDisplay(depositPreview.sharesExpected, 6))
+            : amount;
 
     const reset = () => {
         resetForm();
@@ -198,7 +266,8 @@ export function DepositModal({
     };
 
     const processDeposit = async () => {
-        if (!vault || !address || !canSubmit) return;
+        if (!vault || !address || !canSubmit || submittingRef.current) return;
+        submittingRef.current = true;
 
         setError("");
         setState("confirming");
@@ -206,9 +275,29 @@ export function DepositModal({
         setRestoreNotice("");
 
         try {
-            const contractId = selectedAsset === "XLM"
-                ? (vault.contractXlmAddress || vault.contractAddress)
-                : vault.contractAddress;
+            // Refuse to build a deposit against an unconfigured vault (#1094).
+            // requireContractId throws naming the exact environment variable,
+            // and the catch below surfaces that message — previously this
+            // passed "" straight into the transaction builder.
+            const contractId =
+                (selectedAsset === "XLM"
+                    ? vault.contractXlmAddress || vault.contractAddress
+                    : vault.contractAddress) ??
+                requireContractId(selectedAsset === "XLM" ? "vaultXlm" : "vault");
+
+            // Pass the exact stroop value. Routing through the display
+            // float and letting the builder do Math.round(x * 1e7)
+            // reintroduces the precision loss this parsing work exists
+            // to remove.
+            const depositAmount = amountStroops ?? BigInt(0);
+            const { minSharesOut } = await resolveDepositMinSharesOut(
+                { walletAddress: address, contractId, amount: depositAmount },
+                slippageBps,
+                depositPreview?.available
+                    ? { value: depositPreview.sharesExpected, fetchedAt: depositPreview.fetchedAt }
+                    : null
+            );
+            await assertWalletOnDappNetwork();
 
             const { xdr } = await buildDepositTransaction(
                 {
@@ -242,6 +331,10 @@ export function DepositModal({
         } catch (err) {
             if (err instanceof UserRejectedError) {
                 setError("You cancelled the transaction. No funds were moved.");
+            } else if (err instanceof NetworkMismatchError) {
+                setError(err.message);
+            } else if (err instanceof WalletDisconnectedError) {
+                setError(err.message);
             } else if (err instanceof TransactionFailedError) {
                 setError(`Transaction failed on-chain: ${err.reason}`);
             } else if (err instanceof TransactionTimeoutError) {
@@ -250,6 +343,8 @@ export function DepositModal({
                 setError(err instanceof Error ? err.message : "Deposit failed");
             }
             setState("error");
+        } finally {
+            submittingRef.current = false;
         }
     };
 
@@ -315,6 +410,8 @@ export function DepositModal({
                                                 <input
                                                     type="text"
                                                     inputMode="decimal"
+                                                    aria-invalid={Boolean(errors.amount)}
+                                                    aria-describedby="deposit-amount-error"
                                                     value={value}
                                                     onChange={(event) => {
                                                         const next = event.target.value;
@@ -364,7 +461,7 @@ export function DepositModal({
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            onChange(balance.toFixed(2));
+                                                            onChange(floorAssetAmount(balance));
                                                             trigger("amount");
                                                             setShowLargeWarning(false);
                                                         }}
@@ -376,7 +473,7 @@ export function DepositModal({
                                             </div>
                                             <div className="flex justify-between mt-2">
                                                 {errors.amount ? (
-                                                    <span className="text-xs text-red-500 font-medium">{errors.amount.message}</span>
+                                                    <span id="deposit-amount-error" role="alert" className="text-xs text-red-500 font-medium">{errors.amount.message}</span>
                                                 ) : (
                                                     <span></span>
                                                 )}
@@ -396,6 +493,12 @@ export function DepositModal({
                                 xlmUsdPrice={tokenPrices.XLM}
                             />
 
+                            <SlippageControl
+                                bps={slippageBps}
+                                onChange={setSlippageBps}
+                                disabled={state === "confirming" || state === "submitting"}
+                            />
+
                             <div className="mt-6 space-y-3 rounded-2xl border border-border bg-secondary/30 p-4">
                                 <div className="flex items-center justify-between text-sm">
                                     <span className="text-muted-foreground">Estimated annual yield</span>
@@ -407,6 +510,12 @@ export function DepositModal({
                                     <span className="text-muted-foreground">nVault shares to receive</span>
                                     <span className="font-medium text-foreground">
                                         {formatCurrency(sharesReceived)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between text-sm">
+                                    <span className="text-muted-foreground">Minimum received</span>
+                                    <span className="font-medium text-foreground">
+                                        {minSharesReceived !== null ? `${formatCurrency(minSharesReceived)} nVault shares` : "—"}
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between text-sm">
@@ -510,9 +619,7 @@ export function DepositModal({
                                             <ExternalLink className="h-3.5 w-3.5" />
                                         </Link>
                                         <span className="inline-flex items-center rounded-full border border-emerald-200 bg-white dark:bg-[#100F0F] px-3 py-2 text-xs text-emerald-700">
-                                            {receipt.walletPopupUsed
-                                                ? "Wallet signature captured"
-                                                : "Mock signature used"}
+                                            Wallet signature captured
                                         </span>
                                     </div>
                                 </div>
@@ -522,10 +629,7 @@ export function DepositModal({
                                         <ShieldCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
                                         <div className="space-y-2 text-sm text-muted-foreground">
                                             <p>
-                                                This flow uses a mock Soroban transaction envelope until the live vault contracts are ready on testnet.
-                                            </p>
-                                            <p>
-                                                If your wallet supports signing this mock transaction, you will still get a real wallet popup before the simulated confirmation step.
+                                                Your wallet will prompt you to sign a Soroban transaction. Review the details carefully before approving.
                                             </p>
                                         </div>
                                     </div>
@@ -537,6 +641,12 @@ export function DepositModal({
                                     <div className="flex items-start gap-2">
                                         <AlertCircle className="mt-0.5 h-4 w-4" />
                                         <span>{error}</span>
+                                    </div>
+                                    <div className="mt-2">
+                                        <ReportProblemButton
+                                            lastError={error}
+                                            lastTransactionHash={receipt?.txHash}
+                                        />
                                     </div>
                                 </div>
                             )}
@@ -629,11 +739,22 @@ export function WithdrawModal({
     });
 
     const amountInput = watch("amount");
-    const amount = Number(amountInput) || 0;
+    const amountStroops = useMemo(() => {
+        if (!amountInput || !position) return null;
+        const result = parseAmountToStroops(amountInput, 6); // USDC has 6 decimals
+        return result.valid ? result.stroops : null;
+    }, [amountInput, position]);
+
+    const typedAmount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
+    // MAX redeems the whole position by share count (#1730). The input still
+    // shows the position value, but the quote and the transaction use the exact
+    // share balance instead of a rounded asset amount.
+    const [withdrawAll, setWithdrawAll] = useState(false);
     const [showLargeWarning, setShowLargeWarning] = useState(false);
     const [restoreNotice, setRestoreNotice] = useState("");
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
+    const [progress, setProgress] = useState<TxProgress | null>(null);
     const { prices: tokenPrices } = useTokenPrices();
     const [receipt, setReceipt] = useState<{
         txHash: string;
@@ -644,9 +765,17 @@ export function WithdrawModal({
     } | null>(null);
 
     const quote = useMemo(
-        () => (position ? getWithdrawalQuote(position.id, amount) : null),
-        [amount, getWithdrawalQuote, position]
+        () =>
+            position
+                ? getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll })
+                : null,
+        [typedAmount, withdrawAll, getWithdrawalQuote, position]
     );
+    // The asset amount being withdrawn: the full position value at the current
+    // share price for MAX, otherwise what the user typed.
+    const amount = withdrawAll ? (quote?.grossAmount ?? 0) : typedAmount;
+    const quotedAt = useQuoteTimestamp(quote);
+    const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
 
     const withdrawFeeParams = useMemo(() => {
         if (!position || !address || amount <= 0 || !quote) return null;
@@ -669,6 +798,11 @@ export function WithdrawModal({
         open && state === "input" && amount > 0
     );
 
+    // Guards double submission. A ref rather than render state: a fast second
+    // click or an Enter keypress fires before React has re-rendered with the
+    // disabled button, so state alone does not prevent a duplicate send.
+    const submittingRef = useRef(false);
+
     const canSubmit =
         !!position &&
         !!address &&
@@ -678,16 +812,19 @@ export function WithdrawModal({
 
     const reset = () => {
         resetForm();
+        setWithdrawAll(false);
         setState("input");
         setError("");
         setReceipt(null);
+        setProgress(null);
         setShowLargeWarning(false);
         setRestoreNotice("");
         onClose();
     };
 
     const processWithdrawal = async () => {
-        if (!position || !address || !quote || !canSubmit) return;
+        if (!position || !address || !quote || !canSubmit || submittingRef.current) return;
+        submittingRef.current = true;
 
         setError("");
         setState("confirming");
@@ -715,13 +852,14 @@ export function WithdrawModal({
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
-            const txReceipt = await submitTransaction(signedXdr);
+            const txReceipt = await submitTransaction(signedXdr, setProgress);
 
             const result = recordWithdrawal({
                 positionId: position.id,
-                grossAmount: quote.grossAmount,
+                grossAmount: freshQuote.grossAmount,
                 txHash: txReceipt.txHash,
                 isOnChain: true,
+                allShares: freshQuote.allShares,
             });
 
             if (!result) {
@@ -739,6 +877,10 @@ export function WithdrawModal({
         } catch (err) {
             if (err instanceof UserRejectedError) {
                 setError("You cancelled the transaction. No funds were moved.");
+            } else if (err instanceof NetworkMismatchError) {
+                setError(err.message);
+            } else if (err instanceof WalletDisconnectedError) {
+                setError(err.message);
             } else if (err instanceof TransactionFailedError) {
                 setError(`Transaction failed on-chain: ${err.reason}`);
             } else if (err instanceof TransactionTimeoutError) {
@@ -747,6 +889,8 @@ export function WithdrawModal({
                 setError(err instanceof Error ? err.message : "Withdrawal failed");
             }
             setState("error");
+        } finally {
+            submittingRef.current = false;
         }
     };
 
@@ -824,10 +968,14 @@ export function WithdrawModal({
                                         <input
                                             type="text"
                                             inputMode="decimal"
+                                            aria-invalid={Boolean(errors.amount)}
+                                            aria-describedby="withdrawal-amount-error"
                                             value={value}
                                             onChange={(event) => {
                                                 const next = event.target.value;
                                                 if (/^\d*\.?\d*$/.test(next)) {
+                                                    // Typing an amount leaves MAX mode.
+                                                    setWithdrawAll(false);
                                                     onChange(next);
                                                     if (isDirty) trigger("amount");
                                                     setState("input");
@@ -848,7 +996,8 @@ export function WithdrawModal({
                                             </span>
                                             <button
                                                 onClick={() => {
-                                                    onChange(position.currentValue.toFixed(2));
+                                                    onChange(maxWithdrawDisplayAmount(position.currentValue));
+                                                    setWithdrawAll(true);
                                                     trigger("amount");
                                                     setShowLargeWarning(false);
                                                 }}
@@ -860,6 +1009,13 @@ export function WithdrawModal({
                                     </div>
                                     {errors.amount && (
                                         <span className="text-xs text-red-500 font-medium mt-2 block">{errors.amount.message}</span>
+                                    )}
+                                    {quote?.allShares && (
+                                        <p className="mt-2 text-xs text-muted-foreground" data-testid="withdraw-all-summary">
+                                            Withdrawing all {formatShares(quote.sharesBurned)} nVault shares. At the current
+                                            share price of {formatSharePrice(quote.sharePrice)} {position.asset ?? "USDC"}, you
+                                            will receive {formatCurrency(quote.netAmount)} {position.asset ?? "USDC"}.
+                                        </p>
                                     )}
                                 </>
                             )}
@@ -885,7 +1041,11 @@ export function WithdrawModal({
                             { label: "Gross proceeds", value: `${formatCurrency(quote?.grossAmount ?? 0)} ${position.asset ?? "USDC"}` },
                             { label: "Early exit penalty", value: `${formatCurrency(quote ? quote.grossAmount - quote.netAmount : 0)} ${position.asset ?? "USDC"}` },
                             { label: "Net to wallet", value: `${formatCurrency(quote?.netAmount ?? 0)} ${position.asset ?? "USDC"}`, highlight: true },
-                            { label: "Shares burned", value: formatCurrency(quote?.sharesBurned ?? 0) },
+                            { label: "Minimum received", value: `${formatCurrency(quote ? minReceivedUnits(quote.netAmount, slippageBps) : 0)} ${position.asset ?? "USDC"}` },
+                            { label: "Shares burned", value: quote?.allShares ? `${formatShares(quote.sharesBurned)} (all shares)` : formatCurrency(quote?.sharesBurned ?? 0) },
+                            ...(quote?.allShares
+                                ? [{ label: "Share price", value: `${formatSharePrice(quote.sharePrice)} ${position.asset ?? "USDC"} / share` }]
+                                : []),
                         ].map(({ label, value, highlight }) => (
                             <div key={label} className="flex items-center justify-between">
                                 <span className="text-muted-foreground">{label}</span>
@@ -895,6 +1055,10 @@ export function WithdrawModal({
                             </div>
                         ))}
                     </div>
+
+                    {state !== "input" && progress && (
+                        <TransactionProgress progress={progress} failed={state === "error"} />
+                    )}
 
                     {/* Success receipt */}
                     {state === "success" && receipt && (
@@ -1038,12 +1202,24 @@ export function TransferModal({
     });
 
     const amount = parseFloat(watch("amount") || "0");
+    const amountStroops = useMemo(() => {
+        const amountStr = watch("amount") || "0";
+        if (!amountStr || parseFloat(amountStr) <= 0 || !position) return null;
+        const result = parseAmountToStroops(amountStr, 6); // USDC has 6 decimals
+        return result.valid ? result.stroops : null;
+    }, [watch("amount"), position]);
+
+    const finalAmount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
+
+    // See the note in DepositModal: guards against a duplicate submit that
+    // render state cannot catch.
+    const submittingRef = useRef(false);
     const canSubmit =
-        !isNaN(amount) &&
-        amount > 0 &&
+        !isNaN(finalAmount) &&
+        finalAmount > 0 &&
         selectedVault !== null &&
         position !== null &&
-        amount <= position.currentValue;
+        finalAmount <= position.currentValue;
 
     function reset() {
         resetForm();
@@ -1055,9 +1231,10 @@ export function TransferModal({
     }
 
     const handleTransfer = handleSubmit(async ({ amount: rawAmount }) => {
-        if (!position || !selectedVault) return;
+        if (!position || !selectedVault || submittingRef.current) return;
         const amt = parseFloat(rawAmount);
         if (isNaN(amt) || amt <= 0) return;
+        submittingRef.current = true;
 
         setError(null);
         setState("confirming");
@@ -1069,6 +1246,8 @@ export function TransferModal({
             const contractId = position.asset === "XLM"
                 ? (srcVaultDef?.contractXlmAddress || srcVaultDef?.contractAddress || "")
                 : (srcVaultDef?.contractAddress || "");
+
+            await assertWalletOnDappNetwork();
 
             const { xdr } = await buildWithdrawTransaction({
                 walletAddress: address ?? "",
@@ -1112,6 +1291,8 @@ export function TransferModal({
             } else {
                 setError(err instanceof Error ? err.message : "Transfer failed. Please try again.");
             }
+        } finally {
+            submittingRef.current = false;
         }
     });
 
@@ -1227,7 +1408,7 @@ export function TransferModal({
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            onChange(position.currentValue.toFixed(2));
+                                                            onChange(floorAssetAmount(position.currentValue));
                                                             trigger("amount");
                                                         }}
                                                         className="rounded-full border border-border bg-white dark:bg-[#100F0F] px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15"
@@ -1236,8 +1417,8 @@ export function TransferModal({
                                                     </button>
                                                 </div>
                                             </div>
-                                            {errors.amount && (
-                                                <span className="mt-2 block text-xs font-medium text-red-500">{errors.amount.message}</span>
+                                        {errors.amount && (
+                                            <span id="withdrawal-amount-error" role="alert" className="mt-2 block text-xs font-medium text-red-500">{errors.amount.message}</span>
                                             )}
                                         </>
                                     )}
@@ -1293,7 +1474,7 @@ export function TransferModal({
                                             <ExternalLink className="h-3.5 w-3.5" />
                                         </Link>
                                         <span className="inline-flex items-center rounded-full border border-emerald-200 bg-white dark:bg-[#100F0F] px-3 py-2 text-xs text-emerald-700">
-                                            {receipt.walletPopupUsed ? "Wallet signature captured" : "Mock signature used"}
+                                            {"Wallet signature captured"}
                                         </span>
                                     </div>
                                 </div>

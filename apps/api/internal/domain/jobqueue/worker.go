@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	logpkg "github.com/suncrestlabs/nester/apps/api/pkg/logger"
 )
 
 // Config controls the worker pool. Read once at construction.
@@ -96,7 +98,8 @@ func NewWorker(repo Repository, cfg Config, logger *slog.Logger, metrics Metrics
 		logger:  logger,
 		metrics: metrics,
 		regs:    map[string]*registration{},
-		rng:     rand.New(rand.NewSource(time.Now().UnixNano())), //nolint:gosec // jitter only
+		// Seeds the per-worker jitter source only; see backoff.go.
+		rng: rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- retry backoff jitter, not security-sensitive
 	}
 }
 
@@ -195,7 +198,10 @@ func (w *Worker) tick(ctx context.Context) int {
 		for _, job := range jobs {
 			reg.sem <- struct{}{} // guaranteed non-blocking: free was computed above
 			w.wg.Add(1)
-			go w.process(reg, job)
+			// process derives its own context from the worker lifetime rather
+			// than the dispatch loop's: a job must not be cancelled because the
+			// loop that scheduled it moved on (nester#1035, G118).
+			go w.process(reg, job) // #nosec G118 -- job execution is scoped to the worker lifetime, not the dispatch call
 			dispatched++
 		}
 	}
@@ -224,14 +230,26 @@ func (w *Worker) process(reg *registration, job Job) {
 		defer stopHB()
 	}
 
-	start := time.Now()
-	err := w.runHandler(base, reg.handler, job)
-	w.metrics.ObserveLatency(job.Type, time.Since(start))
-
 	logger := w.logger.With("job_id", job.ID, "type", job.Type, "attempt", job.Attempts)
 	if job.CorrelationID != "" {
 		logger = logger.With("correlation_id", job.CorrelationID)
 	}
+
+	// Propagate the originating request's correlation id (and a logger already
+	// bound to it) into the handler's context, so any downstream log line —
+	// including further job enqueues or chain submissions triggered from this
+	// handler — carries the same request_id the edge middleware minted
+	// (nester#1111). Falls back to the job_id-scoped logger above when the job
+	// was not enqueued with a CorrelationID (e.g. cron-triggered jobs).
+	handlerCtx := base
+	if job.CorrelationID != "" {
+		handlerCtx = logpkg.WithRequestID(handlerCtx, job.CorrelationID)
+	}
+	handlerCtx = logpkg.WithLogger(handlerCtx, logger)
+
+	start := time.Now()
+	err := w.runHandler(handlerCtx, reg.handler, job)
+	w.metrics.ObserveLatency(job.Type, time.Since(start))
 
 	// Use a fresh, short-lived context for the terminal state write so a
 	// cancelled/expired job context cannot prevent us recording the outcome.
@@ -289,7 +307,10 @@ func (w *Worker) startHeartbeat(ctx context.Context, cancel context.CancelFunc, 
 	var once sync.Once
 	stopFn := func() { once.Do(func() { close(done) }) }
 
-	go func() {
+	// The heartbeat outlives the call that started it by design: it renews the
+	// job lease for as long as the job runs, and is stopped explicitly via the
+	// returned stop function (nester#1035, G118).
+	go func() { // #nosec G118 -- heartbeat lifetime is managed by the returned stop function
 		ticker := time.NewTicker(w.cfg.HeartbeatInterval)
 		defer ticker.Stop()
 		for {

@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,8 +14,7 @@ import (
 
 	"github.com/suncrestlabs/nester/apps/api/internal/auth"
 	admindomain "github.com/suncrestlabs/nester/apps/api/internal/domain/admin"
-	"github.com/suncrestlabs/nester/apps/api/internal/domain/offramp"
-	"github.com/suncrestlabs/nester/apps/api/internal/domain/user"
+	"github.com/suncrestlabs/nester/apps/api/internal/domain/savingsgoal"
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
 	"github.com/suncrestlabs/nester/apps/api/internal/middleware"
 	"github.com/suncrestlabs/nester/apps/api/internal/service"
@@ -28,11 +26,10 @@ type noopRevocationChecker struct{}
 func (noopRevocationChecker) IsRevoked(context.Context, string) (bool, error) { return false, nil }
 
 type adminHandlerStubService struct {
-	dashboard   admindomain.VaultHealthDashboard
-	vaults      map[uuid.UUID]admindomain.VaultDetail
-	settlements []admindomain.SettlementSummary
-	users       []admindomain.UserSummary
-	health      admindomain.DetailedHealth
+	dashboard admindomain.VaultHealthDashboard
+	vaults    map[uuid.UUID]admindomain.VaultDetail
+	users     []admindomain.UserSummary
+	health    admindomain.DetailedHealth
 }
 
 func newAdminHandlerStubService(vaultID uuid.UUID) *adminHandlerStubService {
@@ -76,30 +73,11 @@ func newAdminHandlerStubService(vaultID uuid.UUID) *adminHandlerStubService {
 			SystemAlerts: []admindomain.SystemAlert{},
 		},
 		vaults: map[uuid.UUID]admindomain.VaultDetail{vaultID: detail},
-		settlements: []admindomain.SettlementSummary{
-			{
-				Settlement: offramp.Settlement{
-					ID:           uuid.New(),
-					UserID:       userID,
-					VaultID:      vaultID,
-					Amount:       decimal.RequireFromString("20.00"),
-					Currency:     "USDC",
-					FiatCurrency: "USD",
-					FiatAmount:   decimal.RequireFromString("20.00"),
-					ExchangeRate: decimal.RequireFromString("1.00"),
-					Destination:  offramp.Destination{Type: "bank_transfer", Provider: "bank", AccountNumber: "123", AccountName: "Test", BankCode: "000"},
-					Status:       offramp.StatusInitiated,
-					CreatedAt:    now,
-				},
-				WalletAddress: "GADMINWALLET",
-			},
-		},
 		users: []admindomain.UserSummary{
 			{
 				ID:             userID,
 				WalletAddress:  "GADMINWALLET",
 				DisplayName:    "Admin User",
-				KYCStatus:      user.KYCStatusVerified,
 				VaultCount:     1,
 				TotalDeposited: decimal.RequireFromString("1000.00"),
 				CreatedAt:      now,
@@ -107,12 +85,11 @@ func newAdminHandlerStubService(vaultID uuid.UUID) *adminHandlerStubService {
 			},
 		},
 		health: admindomain.DetailedHealth{
-			Database:           admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now},
-			StellarRPC:         admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now},
-			SettlementProvider: admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now},
-			EventIndexer:       admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now, LastEventAt: &now},
-			DiskUsage:          "40.0%",
-			Uptime:             "5m0s",
+			Database:     admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now},
+			StellarRPC:   admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now},
+			EventIndexer: admindomain.HealthStatus{Status: "healthy", LastCheckedAt: now, LastEventAt: &now},
+			DiskUsage:    "40.0%",
+			Uptime:       "5m0s",
 		},
 	}
 }
@@ -217,10 +194,6 @@ func (s *adminHandlerStubService) DeleteAllocation(_ context.Context, input serv
 	return vault.ErrAllocationNotFound
 }
 
-func (s *adminHandlerStubService) ListSettlements(context.Context, admindomain.SettlementListFilter) ([]admindomain.SettlementSummary, int, error) {
-	return s.settlements, len(s.settlements), nil
-}
-
 func (s *adminHandlerStubService) ListUsers(context.Context, admindomain.UserListFilter) ([]admindomain.UserSummary, int, error) {
 	return s.users, len(s.users), nil
 }
@@ -231,6 +204,22 @@ func (s *adminHandlerStubService) ListVaultRebalances(context.Context, uuid.UUID
 
 func (s *adminHandlerStubService) GetDetailedHealth(context.Context) (admindomain.DetailedHealth, error) {
 	return s.health, nil
+}
+
+func (s *adminHandlerStubService) ListGoalTemplates(context.Context) ([]savingsgoal.GoalTemplate, error) {
+	return nil, nil
+}
+
+func (s *adminHandlerStubService) CreateGoalTemplate(context.Context, service.CreateGoalTemplateInput) (savingsgoal.GoalTemplate, error) {
+	return savingsgoal.GoalTemplate{}, nil
+}
+
+func (s *adminHandlerStubService) UpdateGoalTemplate(context.Context, service.UpdateGoalTemplateInput) (savingsgoal.GoalTemplate, error) {
+	return savingsgoal.GoalTemplate{}, nil
+}
+
+func (s *adminHandlerStubService) DeleteGoalTemplate(context.Context, uuid.UUID) error {
+	return nil
 }
 
 func (s *adminHandlerStubService) TriggerRebalance(_ context.Context, id uuid.UUID, req admindomain.RebalanceRequest) (admindomain.RebalanceResponse, error) {
@@ -381,26 +370,6 @@ func TestAdminHandlerListPauseVerifyFlow(t *testing.T) {
 	detail := decodeAPIData[admindomain.VaultDetail](t, detailResp.Body)
 	if detail.Status != vault.StatusPaused {
 		t.Fatalf("vault status = %q, want paused", detail.Status)
-	}
-}
-
-func TestAdminHandlerDateFilterValidation(t *testing.T) {
-	vaultID := uuid.New()
-	h := NewAdminHandler(newAdminHandlerStubService(vaultID), nil)
-	mux := http.NewServeMux()
-	h.Register(mux)
-
-	server := httptest.NewServer(mux)
-	defer server.Close()
-
-	resp, err := http.Get(server.URL + "/api/v1/admin/settlements?date_from=not-a-date")
-	if err != nil {
-		t.Fatalf("GET settlements error = %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
 }
 
@@ -569,46 +538,4 @@ func makeAdminToken(t *testing.T, secret string, roles []string) string {
 		t.Fatalf("make signed token: %v", err)
 	}
 	return signed
-}
-
-type adminErrStub struct{}
-
-func (adminErrStub) GetDashboard(context.Context) (admindomain.VaultHealthDashboard, error) {
-	return admindomain.VaultHealthDashboard{}, errors.New("boom")
-}
-func (adminErrStub) ListVaults(context.Context, admindomain.VaultListFilter) ([]admindomain.VaultSummary, int, error) {
-	return nil, 0, service.ErrInvalidAdminInput
-}
-func (adminErrStub) GetVaultDetail(context.Context, uuid.UUID) (admindomain.VaultDetail, error) {
-	return admindomain.VaultDetail{}, vault.ErrVaultNotFound
-}
-func (adminErrStub) PauseVault(context.Context, uuid.UUID) (admindomain.VaultDetail, error) {
-	return admindomain.VaultDetail{}, nil
-}
-func (adminErrStub) UnpauseVault(context.Context, uuid.UUID) (admindomain.VaultDetail, error) {
-	return admindomain.VaultDetail{}, nil
-}
-func (adminErrStub) CreateAllocation(context.Context, service.CreateAllocationInput) (vault.Allocation, error) {
-	return vault.Allocation{}, nil
-}
-func (adminErrStub) UpdateAllocation(context.Context, service.UpdateAllocationInput) (vault.Allocation, error) {
-	return vault.Allocation{}, nil
-}
-func (adminErrStub) DeleteAllocation(context.Context, service.DeleteAllocationInput) error {
-	return nil
-}
-func (adminErrStub) ListSettlements(context.Context, admindomain.SettlementListFilter) ([]admindomain.SettlementSummary, int, error) {
-	return nil, 0, nil
-}
-func (adminErrStub) ListUsers(context.Context, admindomain.UserListFilter) ([]admindomain.UserSummary, int, error) {
-	return nil, 0, nil
-}
-func (adminErrStub) ListVaultRebalances(context.Context, uuid.UUID) ([]admindomain.VaultRebalanceRecord, error) {
-	return nil, nil
-}
-func (adminErrStub) GetDetailedHealth(context.Context) (admindomain.DetailedHealth, error) {
-	return admindomain.DetailedHealth{}, nil
-}
-func (adminErrStub) TriggerRebalance(context.Context, uuid.UUID, admindomain.RebalanceRequest) (admindomain.RebalanceResponse, error) {
-	return admindomain.RebalanceResponse{}, nil
 }

@@ -3,7 +3,6 @@ package listquery
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,15 +18,15 @@ import (
 // Sort is fixed to created_at (the only sort the page uses) since the feed
 // unions five differently-shaped tables.
 type ActivityListParams struct {
-	Types   []string // normalized lowercase event types, e.g. "deposit"
-	Status  string   // normalized lowercase status, e.g. "completed", "" = any
-	VaultID string
-	From    *time.Time
-	To      *time.Time
-	Cursor  string
+	Types    []string // normalized lowercase event types, e.g. "deposit"
+	Status   string   // normalized lowercase status, e.g. "completed", "" = any
+	VaultID  string
+	From     *time.Time
+	To       *time.Time
+	Cursor   string
 	Backward bool
-	Limit   int
-	Search  string
+	Limit    int
+	Search   string
 }
 
 // activityTypeDisplayToInternal maps the Title-Case labels FilterBar.tsx
@@ -36,7 +35,6 @@ var activityTypeDisplayToInternal = map[string]string{
 	"Deposit":      "deposit",
 	"Withdrawal":   "withdrawal",
 	"Rebalance":    "rebalance",
-	"Settlement":   "settlement",
 	"Yield Earned": "yield_earned",
 }
 
@@ -57,16 +55,11 @@ func ParseActivityList(r *http.Request) (ActivityListParams, error) {
 		Search: strings.TrimSpace(q.Get("q")),
 	}
 
-	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 {
-			return ActivityListParams{}, fmt.Errorf("%w: limit must be a positive integer", ErrInvalidQuery)
-		}
-		if v > MaxPerPage {
-			v = MaxPerPage
-		}
-		params.Limit = v
+	limit, err := ParseLimit(q.Get("limit"), DefaultPerPage, MaxPerPage)
+	if err != nil {
+		return ActivityListParams{}, err
 	}
+	params.Limit = limit
 
 	if raw := strings.TrimSpace(q.Get("type")); raw != "" {
 		for _, part := range strings.Split(raw, ",") {

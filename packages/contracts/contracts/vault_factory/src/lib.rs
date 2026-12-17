@@ -30,6 +30,9 @@
 
 #![no_std]
 
+soroban_sdk::contractmeta!(key = "name", val = "VaultFactoryContract");
+soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, Bytes, BytesN,
     Env, Symbol, Val, Vec,
@@ -331,6 +334,9 @@ impl VaultFactoryContract {
 
     pub fn accept_admin(env: Env, new_admin: Address) {
         AccessControl::accept_admin(&env, &new_admin);
+    }
+    pub fn version(env: Env) -> soroban_sdk::String {
+        soroban_sdk::String::from_str(&env, env!("CARGO_PKG_VERSION"))
     }
 }
 

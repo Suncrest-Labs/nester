@@ -26,6 +26,9 @@
 
 #![no_std]
 
+soroban_sdk::contractmeta!(key = "name", val = "SavingsGoalContract");
+soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
+
 use soroban_sdk::{
     contract, contractimpl, contracttype, panic_with_error, symbol_short, Address, Env, IntoVal,
     Symbol, Vec,
@@ -40,6 +43,10 @@ const GOAL_MILESTONE: Symbol = symbol_short!("GOAL_MS");
 const GOAL_COMPLETED: Symbol = symbol_short!("GOAL_CMP");
 const GOAL_EXPIRED: Symbol = symbol_short!("GOAL_EXP");
 const GOAL_ABANDONED: Symbol = symbol_short!("GOAL_AB");
+
+// Persistent records are renewed on access before their TTL becomes short.
+const PERSISTENT_TTL_THRESHOLD: u32 = 17_280;
+const PERSISTENT_TTL_EXTEND_TO: u32 = 518_400;
 
 /// Percentage thresholds attested as the goal progresses. Index into this
 /// array is the bit position set in [`Goal::milestones`].
@@ -75,6 +82,50 @@ pub struct Goal {
     pub status: GoalStatus,
     pub contributors: Vec<Address>,
     pub created_at: u64,
+}
+
+/// A fixed-size, exact summary of a goal's contribution timeline, updated
+/// incrementally by every `contribute()` call (issue #819).
+///
+/// This registry does not store a per-contribution history: an unbounded
+/// list would grow storage rent and read cost with every deposit and would
+/// need re-scanning at claim time. This summary costs the same constant
+/// amount on every `contribute()` and every read, and is exact (not an
+/// approximation) for every field it tracks — see
+/// `goal_effort::fold_timeline` for a proof that replaying an explicit
+/// contribution list produces the identical summary.
+#[contracttype]
+#[derive(Clone, Debug, Default)]
+pub struct ContributionStats {
+    /// Total number of `contribute()` calls recorded for this goal.
+    pub contribution_count: u32,
+    /// Number of distinct 7-day periods (since `created_at`) in which at
+    /// least one contribution landed.
+    pub distinct_periods: u32,
+    /// Bitmask of which 7-day periods (since `created_at`) have already
+    /// contributed to `distinct_periods`, so a second deposit in the same
+    /// period does not double count it. Bounded to 64 periods (~1.2 years);
+    /// a goal running longer than that stops gaining new distinct-period
+    /// credit, which only makes the anti-gaming check harder to satisfy,
+    /// never easier.
+    periods_seen_mask: u64,
+    /// The largest single contribution ever recorded for this goal.
+    pub largest_contribution: i128,
+    /// The exact time-integral of the contributed balance, in
+    /// amount-seconds: sum over every interval between contributions (or
+    /// between the last contribution and now) of `balance * duration`.
+    /// This is the effort metric's raw input — a balance held for twice as
+    /// long contributes twice the area, matching the issue's requirement
+    /// that effort scale with sustained saving, not just the final total.
+    pub balance_time_integral: i128,
+    /// Ledger timestamp this summary was last updated at, needed to accrue
+    /// the integral's final open interval.
+    pub last_updated_at: u64,
+    /// Ledger timestamp the goal transitioned to `Completed`, or 0 if it
+    /// has not. `Goal` itself only carries current status, not history, so
+    /// this is the durable record a claim contract needs to check
+    /// on-time completion against the goal's deadline.
+    pub completed_at: u64,
 }
 
 #[contracttype]
@@ -128,6 +179,8 @@ enum DataKey {
     ContributorAmount(soroban_sdk::BytesN<32>, Address),
     /// Address of the deployed vault factory, used to validate vaults.
     VaultFactory,
+    /// goal_id → ContributionStats
+    ContributionStats(soroban_sdk::BytesN<32>),
 }
 
 // ---------------------------------------------------------------------------
@@ -139,6 +192,10 @@ pub struct SavingsGoalContract;
 
 #[contractimpl]
 impl SavingsGoalContract {
+    pub fn version(env: Env) -> soroban_sdk::String {
+        soroban_sdk::String::from_str(&env, env!("CARGO_PKG_VERSION"))
+    }
+
     /// Initialise the registry, granting `admin` the Admin role and
     /// recording the vault factory used to validate goal vaults.
     pub fn initialize(env: Env, admin: Address, vault_factory: Address) {
@@ -176,7 +233,11 @@ impl SavingsGoalContract {
     ) {
         owner.require_auth();
 
-        if env.storage().instance().has(&DataKey::Goal(goal_id.clone())) {
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Goal(goal_id.clone()))
+        {
             panic_with_error!(&env, ContractError::AlreadyInitialized);
         }
         if target_amount <= 0 {
@@ -200,9 +261,7 @@ impl SavingsGoalContract {
             contributors: Vec::new(&env),
             created_at: env.ledger().timestamp(),
         };
-        env.storage()
-            .instance()
-            .set(&DataKey::Goal(goal_id.clone()), &goal);
+        save_goal(&env, &goal_id, &goal);
 
         env.events().publish(
             (SAVINGS_GOAL, GOAL_CREATED, goal_id),
@@ -228,7 +287,13 @@ impl SavingsGoalContract {
     /// * [`ContractError::InvalidOperation`] if the goal is not `Active`.
     /// * [`ContractError::ExceedsLimit`] if `contributor` is new and the goal
     ///   already tracks [`MAX_CONTRIBUTORS_PER_GOAL`] distinct contributors.
-    pub fn contribute(env: Env, contributor: Address, goal_id: soroban_sdk::BytesN<32>, amount: i128) {
+    /// * [`ContractError::ArithmeticOverflow`] if cumulative accounting exceeds `i128::MAX`.
+    pub fn contribute(
+        env: Env,
+        contributor: Address,
+        goal_id: soroban_sdk::BytesN<32>,
+        amount: i128,
+    ) {
         contributor.require_auth();
 
         if amount <= 0 {
@@ -241,8 +306,12 @@ impl SavingsGoalContract {
         }
 
         record_contribution(&env, &goal_id, &mut goal, &contributor, amount);
+        record_contribution_stats(&env, &goal_id, &goal, amount);
 
-        goal.contributed += amount;
+        goal.contributed = goal
+            .contributed
+            .checked_add(amount)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::ArithmeticOverflow));
 
         attest_new_milestones(&env, &goal_id, &mut goal);
 
@@ -340,7 +409,12 @@ impl SavingsGoalContract {
     }
 
     pub fn has_goal(env: Env, goal_id: soroban_sdk::BytesN<32>) -> bool {
-        env.storage().instance().has(&DataKey::Goal(goal_id))
+        let key = DataKey::Goal(goal_id);
+        let exists = env.storage().persistent().has(&key);
+        if exists {
+            extend_persistent_ttl(&env, &key);
+        }
+        exists
     }
 
     pub fn get_goal_status(env: Env, goal_id: soroban_sdk::BytesN<32>) -> GoalStatus {
@@ -354,16 +428,26 @@ impl SavingsGoalContract {
         goal_id: soroban_sdk::BytesN<32>,
         contributor: Address,
     ) -> i128 {
-        env.storage()
-            .instance()
-            .get(&DataKey::ContributorAmount(goal_id, contributor))
-            .unwrap_or(0)
+        let key = DataKey::ContributorAmount(goal_id, contributor);
+        let amount = env.storage().persistent().get(&key).unwrap_or(0);
+        extend_persistent_ttl(&env, &key);
+        amount
     }
 
     /// All distinct addresses that have contributed to `goal_id`, for
     /// fair settlement if the goal is abandoned or expired.
     pub fn get_contributors(env: Env, goal_id: soroban_sdk::BytesN<32>) -> Vec<Address> {
         get_goal_or_panic(&env, &goal_id).contributors
+    }
+
+    /// The exact, incrementally-maintained contribution-timeline summary for
+    /// `goal_id` (issue #819). Defaulted (all zero) for a goal that has
+    /// never received a contribution.
+    pub fn get_contribution_stats(env: Env, goal_id: soroban_sdk::BytesN<32>) -> ContributionStats {
+        let key = DataKey::ContributionStats(goal_id);
+        let stats = env.storage().persistent().get(&key).unwrap_or_default();
+        extend_persistent_ttl(&env, &key);
+        stats
     }
 
     // -----------------------------------------------------------------------
@@ -391,17 +475,31 @@ impl SavingsGoalContract {
 // Private helpers
 // ---------------------------------------------------------------------------
 
+fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+    if env.storage().persistent().has(key) {
+        env.storage().persistent().extend_ttl(
+            key,
+            PERSISTENT_TTL_THRESHOLD,
+            PERSISTENT_TTL_EXTEND_TO,
+        );
+    }
+}
+
 fn get_goal_or_panic(env: &Env, goal_id: &soroban_sdk::BytesN<32>) -> Goal {
-    env.storage()
-        .instance()
-        .get::<DataKey, Goal>(&DataKey::Goal(goal_id.clone()))
-        .unwrap_or_else(|| panic_with_error!(env, ContractError::StrategyNotFound))
+    let key = DataKey::Goal(goal_id.clone());
+    let goal = env
+        .storage()
+        .persistent()
+        .get::<DataKey, Goal>(&key)
+        .unwrap_or_else(|| panic_with_error!(env, ContractError::StrategyNotFound));
+    extend_persistent_ttl(env, &key);
+    goal
 }
 
 fn save_goal(env: &Env, goal_id: &soroban_sdk::BytesN<32>, goal: &Goal) {
-    env.storage()
-        .instance()
-        .set(&DataKey::Goal(goal_id.clone()), goal);
+    let key = DataKey::Goal(goal_id.clone());
+    env.storage().persistent().set(&key, goal);
+    extend_persistent_ttl(env, &key);
 }
 
 /// Update per-contributor accounting for `contributor`, adding them to the
@@ -414,7 +512,7 @@ fn record_contribution(
     amount: i128,
 ) {
     let key = DataKey::ContributorAmount(goal_id.clone(), contributor.clone());
-    let prev: i128 = env.storage().instance().get(&key).unwrap_or(0);
+    let prev: i128 = env.storage().persistent().get(&key).unwrap_or(0);
 
     if prev == 0 {
         if goal.contributors.len() >= MAX_CONTRIBUTORS_PER_GOAL {
@@ -423,7 +521,63 @@ fn record_contribution(
         goal.contributors.push_back(contributor.clone());
     }
 
-    env.storage().instance().set(&key, &(prev + amount));
+    let total = prev
+        .checked_add(amount)
+        .unwrap_or_else(|| panic_with_error!(env, ContractError::ArithmeticOverflow));
+    env.storage().persistent().set(&key, &total);
+    extend_persistent_ttl(env, &key);
+}
+
+/// Number of seconds in one contribution "period", used to bucket
+/// contributions into distinct periods for #819's anti-gaming rule and to
+/// bound `ContributionStats::periods_seen_mask` to a fixed 64 bits.
+const CONTRIBUTION_PERIOD_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// Update `goal_id`'s [`ContributionStats`] for a new contribution of
+/// `amount` landing at the current ledger time.
+///
+/// Called with the *pre-contribution* balance still in `goal.contributed`
+/// (i.e. before the caller adds `amount` to it), so the time-integral
+/// correctly attributes the interval since the last update to the balance
+/// that was actually held during that interval, not the balance after this
+/// contribution lands.
+fn record_contribution_stats(
+    env: &Env,
+    goal_id: &soroban_sdk::BytesN<32>,
+    goal: &Goal,
+    amount: i128,
+) {
+    let key = DataKey::ContributionStats(goal_id.clone());
+    let mut stats: ContributionStats = env.storage().persistent().get(&key).unwrap_or_default();
+    let now = env.ledger().timestamp();
+
+    let since = if stats.last_updated_at == 0 {
+        goal.created_at
+    } else {
+        stats.last_updated_at
+    };
+    let elapsed = now.saturating_sub(since);
+    stats.balance_time_integral = stats
+        .balance_time_integral
+        .saturating_add(goal.contributed.saturating_mul(elapsed as i128));
+
+    stats.contribution_count += 1;
+    if amount > stats.largest_contribution {
+        stats.largest_contribution = amount;
+    }
+
+    let period = (now.saturating_sub(goal.created_at)) / CONTRIBUTION_PERIOD_SECONDS;
+    if period < 64 {
+        let bit = 1u64 << period;
+        if stats.periods_seen_mask & bit == 0 {
+            stats.periods_seen_mask |= bit;
+            stats.distinct_periods += 1;
+        }
+    }
+
+    stats.last_updated_at = now;
+    env.storage().persistent().set(&key, &stats);
+    extend_persistent_ttl(env, &key);
 }
 
 /// Set the bit for any milestone threshold newly crossed by `goal.contributed`
@@ -435,9 +589,12 @@ fn attest_new_milestones(env: &Env, goal_id: &soroban_sdk::BytesN<32>, goal: &mu
         if goal.milestones & mask != 0 {
             continue;
         }
-        // contributed / target >= threshold / 100, cross-multiplied to avoid
-        // floating point: contributed * 100 >= threshold * target.
-        if goal.contributed.saturating_mul(100) >= (*threshold_pct as i128) * goal.target_amount {
+        // Compare against ceil(target * threshold / 100) without overflowing
+        // i128 for large target amounts. The remainder is always below 100.
+        let target = goal.target_amount;
+        let threshold = *threshold_pct as i128;
+        let required = (target / 100) * threshold + ((target % 100) * threshold + 99) / 100;
+        if goal.contributed >= required {
             goal.milestones |= mask;
             env.events().publish(
                 (SAVINGS_GOAL, GOAL_MILESTONE, goal_id.clone()),
@@ -453,11 +610,35 @@ fn attest_new_milestones(env: &Env, goal_id: &soroban_sdk::BytesN<32>, goal: &mu
 
 fn complete_goal(env: &Env, goal_id: &soroban_sdk::BytesN<32>, goal: &mut Goal) {
     goal.status = GoalStatus::Completed;
+    let now = env.ledger().timestamp();
+
+    // Close out the time-integral's final open interval (the balance held
+    // between the last contribution and this completion) and record
+    // completion. Not folded into record_contribution_stats: finalize_goal
+    // can complete a goal with no new contribution, potentially long after
+    // the last one, so this closing interval needs its own accrual step
+    // regardless of which path completed the goal.
+    let key = DataKey::ContributionStats(goal_id.clone());
+    let mut stats: ContributionStats = env.storage().persistent().get(&key).unwrap_or_default();
+    let since = if stats.last_updated_at == 0 {
+        goal.created_at
+    } else {
+        stats.last_updated_at
+    };
+    let elapsed = now.saturating_sub(since);
+    stats.balance_time_integral = stats
+        .balance_time_integral
+        .saturating_add(goal.contributed.saturating_mul(elapsed as i128));
+    stats.last_updated_at = now;
+    stats.completed_at = now;
+    env.storage().persistent().set(&key, &stats);
+    extend_persistent_ttl(env, &key);
+
     env.events().publish(
         (SAVINGS_GOAL, GOAL_COMPLETED, goal_id.clone()),
         GoalCompletedEventData {
             contributed: goal.contributed,
-            timestamp: env.ledger().timestamp(),
+            timestamp: now,
         },
     );
 }

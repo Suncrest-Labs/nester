@@ -50,3 +50,84 @@ pub const DEFAULT_MAX_REWARDED_REFERRALS: u32 = 50;
 pub const DEFAULT_MAX_REWARD_PER_REFERRER: i128 = 5_000_000_000; // 500 units
 /// Minimum claimable balance before `claim_referral_rewards` will pay out.
 pub const DEFAULT_MIN_REFERRAL_CLAIM: i128 = 1_000_000; // 0.1 unit
+
+// ---------------------------------------------------------------------------
+// Upgrade delay constants
+// ---------------------------------------------------------------------------
+/// Mandatory timelock delay for Vault upgrades (48 hours).
+pub const MIN_UPGRADE_DELAY_VAULT: u64 = 172_800;
+/// Mandatory timelock delay for Yield Registry upgrades (48 hours).
+pub const MIN_UPGRADE_DELAY_YIELD_REGISTRY: u64 = 172_800;
+/// Mandatory timelock delay for Allocation Strategy upgrades (48 hours).
+pub const MIN_UPGRADE_DELAY_ALLOCATION_STRATEGY: u64 = 172_800;
+/// Mandatory timelock delay for Treasury upgrades (7 days).
+pub const MIN_UPGRADE_DELAY_TREASURY: u64 = 604_800;
+
+// ---------------------------------------------------------------------------
+// Time-locked savings vault (issue #802)
+// ---------------------------------------------------------------------------
+/// Default admin-configured lock tiers, in seconds: 30, 90, 180, 365 days.
+/// `deposit_locked` rejects any `lock_duration_secs` not exactly matching a
+/// configured tier — arbitrary durations would make the boost curve
+/// impossible to reason about and bloat storage with one-off entries.
+pub const DEFAULT_LOCK_TIERS_SECONDS: [u64; 4] =
+    [30 * 86_400, 90 * 86_400, 180 * 86_400, 365 * 86_400];
+/// Default boost multiplier for each tier above, in basis points
+/// (10_000 = 1x, i.e. no boost). Longer commitments earn a larger multiplier.
+pub const DEFAULT_LOCK_TIER_BOOST_BPS: [u32; 4] = [11_000, 12_500, 15_000, 20_000];
+/// Hard ceiling on any single tier's boost multiplier — an admin key
+/// compromise (or fat-fingered config) cannot promise an economically
+/// unsustainable multiplier, same reasoning as `MAX_TREASURY_SHARE_BPS`.
+pub const MAX_LOCK_BOOST_BPS: u32 = 50_000; // 5x
+/// Default full (day-one) early-break penalty rate, decaying linearly to
+/// zero at maturity (see `nester_common::fees::lock_break_penalty_bps`).
+pub const DEFAULT_LOCK_BREAK_PENALTY_BPS: u32 = 1_000; // 10%
+/// Hard ceiling on the configured full early-break penalty rate.
+pub const MAX_LOCK_BREAK_PENALTY_BPS: u32 = 3_000; // 30%
+/// Maximum simultaneously open locks per user. `get_locked_positions`
+/// iterates one user's open locks; without a per-user cap a single user
+/// could grief that read into a denial-of-service by opening an unbounded
+/// number of dust-sized locks.
+pub const MAX_OPEN_LOCKS_PER_USER: u32 = 20;
+/// Maximum simultaneously open locks vault-wide, across every user.
+/// `report_yield`'s boost split settles every open lock in the same
+/// transaction that applies the yield report (see
+/// `contracts/vault/src/locks.rs`'s module doc for why this must be eager
+/// rather than lazily deferred), so this bounds that iteration's cost
+/// regardless of how many distinct users hold a lock. Deliberately larger
+/// than `MAX_OPEN_LOCKS_PER_USER` alone would suggest, since it is a
+/// vault-wide total across all depositors, not one user's share of it.
+pub const MAX_TOTAL_OPEN_LOCKS: u32 = 200;
+
+// ---------------------------------------------------------------------------
+// Keeper-managed TTL extension (issue #1485)
+// ---------------------------------------------------------------------------
+/// Ledgers remaining below which a permissionless keeper should renew instance
+/// storage TTL. At 5 s/ledger ≈ 7 days.
+pub const INSTANCE_TTL_THRESHOLD_LEDGERS: u32 = 120_960;
+/// Target ledger count when extending instance storage TTL. At 5 s/ledger ≈ 30 days.
+pub const INSTANCE_TTL_EXTEND_TO_LEDGERS: u32 = 518_400;
+/// Ledgers remaining below which a keeper should renew a per-user position entry.
+pub const POSITION_TTL_THRESHOLD_LEDGERS: u32 = 120_960;
+/// Target ledger count when extending a per-user position entry. At 5 s/ledger ≈ 30 days.
+pub const POSITION_TTL_EXTEND_TO_LEDGERS: u32 = 518_400;
+
+// ---------------------------------------------------------------------------
+// Collection size caps (issue #1491)
+// ---------------------------------------------------------------------------
+/// Maximum yield sources that may be registered in the yield registry.
+/// `get_active_sources` and the rebalance iteration walk this list in a single
+/// transaction; a larger list pushes CPU past the per-tx budget.
+pub const MAX_YIELD_SOURCES: u32 = 32;
+/// Maximum members of any single role in the access-control contract.
+/// `get_role_members` paginates, but `grant_role` iterates to check for
+/// duplicates, so this bounds that iteration's cost.
+pub const MAX_ROLE_MEMBERS: u32 = 20;
+/// Maximum entries in the vault emergency-withdrawal queue at any one time.
+/// `process_emergency_queue` walks the full queue per call; without a cap a
+/// runaway queue makes that entrypoint unreachable.
+pub const MAX_EMERGENCY_QUEUE: u32 = 50;
+/// Maximum pools registered in the lp_aggregator.
+/// `find_paths` / `get_best_route` iterate the full list; without a cap a
+/// large pool list exhausts the per-tx budget.
+pub const MAX_REGISTERED_POOLS: u32 = 20;

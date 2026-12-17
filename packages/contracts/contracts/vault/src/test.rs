@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 //! Authorization test matrix for every protected Vault entrypoint.
 //!
 //! Role-negative calls use valid arguments with `mock_all_auths`, isolating
@@ -20,13 +18,12 @@
 //! | `set_emergency_fee` | same as above | same as above |
 //! | `set_allocation_strategy` | same as above | same as above |
 //! | `set_rebalance_cooldown` | same as above | same as above |
-//! | `pause`, `unpause` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature` | `admin_entrypoints_accept_then_reject_revoked_admin` |
+//! | `pause`, `unpause` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature`, `non_guardian_non_admin_cannot_pause` | `admin_entrypoints_accept_then_reject_revoked_admin`, `guardian_can_pause_immediately_without_admin`, `guardian_pause_blocks_deposits_and_withdrawals_immediately`, `guardian_pause_does_not_block_emergency_withdraw`, `guardian_cannot_unpause` |
 //! | `grant_role`, `revoke_role` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature` | `admin_entrypoints_accept_then_reject_revoked_admin` |
 //! | `transfer_admin` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature` | `admin_transfer_wrappers_enforce_authorization` |
 //! | `accept_admin` | `accept_admin_rejects_wrong_successor`, `accept_admin_requires_successor_signature` | `admin_transfer_wrappers_enforce_authorization` / n/a |
 //! | `report_yield` | `manager_entrypoints_reject_outsider`, `manager_entrypoints_require_signature` | `manager_entrypoints_accept_then_reject_revoked_manager` |
 //! | `harvest` | `harvest_without_user_signature_is_rejected` | `test_harvest_basic` / n/a |
-//! | `harvest_vault` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature` | `admin_entrypoints_accept_then_reject_revoked_admin` |
 //! | `rebalance` | `admin_entrypoints_reject_outsider`, `operator_entrypoints_require_signature` | `operator_entrypoints_accept_then_reject_revoked_operator` |
 //! | `record_source_allocation` | same as `rebalance` | same as `rebalance` |
 //! | `collect_fees` | `manager_entrypoints_reject_outsider`, `manager_entrypoints_require_signature` | `manager_entrypoints_accept_then_reject_revoked_manager` |
@@ -34,14 +31,21 @@
 //! | `withdraw` | `withdraw_without_user_signature_is_rejected` | `full_withdrawal_leaves_zero_balance` / n/a |
 //! | `emergency_withdraw` | `emergency_withdraw_without_user_signature_is_rejected` | `emergency_withdraw_works_when_paused` / n/a |
 //! | `emergency_withdraw_all` | `emergency_withdraw_all_without_user_signature_is_rejected` | `emergency_withdraw_all_exits_all_active_positions` / n/a |
+//! | `deposit_locked` | `deposit_locked_without_user_signature_is_rejected` | `deposit_locked_creates_a_position_at_the_tier_boost` / n/a |
+//! | `unlock_position` | `unlock_position_without_user_signature_is_rejected` | `unlock_position_moves_shares_to_flexible_after_maturity` / n/a |
+//! | `break_lock` | `break_lock_without_user_signature_is_rejected` | `break_lock_returns_value_minus_decayed_penalty` / n/a |
+//! | `set_lock_tiers` | `admin_entrypoints_reject_outsider`, `admin_entrypoints_require_admin_signature` | `admin_entrypoints_accept_then_reject_revoked_admin` |
+//! | `set_lock_break_penalty_bps` | same as above | same as above |
 
 extern crate std;
 
 use nester_access_control::Role;
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
-    testutils::{Address as _, Ledger, LedgerInfo},
-    token, Address, Env, String, Symbol,
+    testutils::{Address as _, Events as _, Ledger, LedgerInfo},
+    token,
+    xdr::{LedgerKey, ScVal},
+    Address, BytesN, Env, IntoVal, String, Symbol, Vec,
 };
 use vault_token::{VaultTokenContract, VaultTokenContractClient};
 
@@ -237,6 +241,22 @@ fn advance_time(env: &Env, seconds: u64) {
     });
 }
 
+/// Advance past a `report_yield` call's vesting window (issue #803's
+/// default: 24h) and force the vested amount to actually release into
+/// `TotalAssets`. A zero-amount `report_yield` call is a side-effect-free
+/// way to trigger the release (it still runs `release_vested_yield` at its
+/// own top, before the zero-amount early return), since a pure view like
+/// `total_assets()`/`share_price()` never releases anything itself.
+///
+/// Many tests written before vesting existed call `report_yield` and
+/// immediately assume its full effect lands in the very next call — this
+/// makes that assumption true again without changing what each test is
+/// actually asserting.
+fn fully_vest(env: &Env, vault: &VaultContractClient, admin: &Address) {
+    advance_time(env, vault.get_yield_vesting_period() + 1);
+    vault.report_yield(admin, &0);
+}
+
 // ---------------------------------------------------------------------------
 // Initialization
 // ---------------------------------------------------------------------------
@@ -259,6 +279,33 @@ fn reinitialize_is_rejected() {
     vault.initialize(&admin, &second_token, &second_vault_token, &treasury);
 }
 
+#[test]
+fn deposit_allowlist_gate_rejects_uninvited_users_and_allows_invited_users() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let invited = Address::generate(&env);
+    let uninvited = Address::generate(&env);
+    let amount = 100 * XLM;
+    mint(&token, &invited, amount);
+    mint(&token, &uninvited, amount);
+
+    vault.set_deposit_allowlist_enabled(&admin, &true);
+    assert!(vault.try_deposit(&uninvited, &amount, &0).is_err());
+
+    vault.set_deposit_allowlisted(&admin, &invited, &true);
+    assert!(vault.try_deposit(&invited, &amount, &0).is_ok());
+}
+
+#[test]
+fn deposit_allowlist_is_disabled_by_default() {
+    let (env, _admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    let amount = 100 * XLM;
+    mint(&token, &user, amount);
+
+    assert!(!vault.deposit_allowlist_enabled());
+    assert!(vault.try_deposit(&user, &amount, &0).is_ok());
+}
+
 // ---------------------------------------------------------------------------
 // Deposit — share accounting
 // ---------------------------------------------------------------------------
@@ -275,6 +322,51 @@ fn first_deposit_creates_one_to_one_shares() {
     assert_eq!(returned_balance, deposit_amount);
     assert_eq!(vault.get_balance(&user), deposit_amount);
     assert_eq!(vault.get_total_deposits(), deposit_amount);
+}
+
+#[test]
+fn direct_donation_cannot_create_first_depositor_profit() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let attacker = Address::generate(&env);
+    let victim = Address::generate(&env);
+    let seed = nester_common::MIN_DEPOSIT_AMOUNT;
+    let donation = 1_000 * XLM;
+    let victim_deposit = 100 * XLM;
+    let token_client = token::Client::new(&env, &token.address);
+
+    // Disable exit fees so the balance comparison isolates donation economics.
+    let mut fee_config = vault.get_fee_config();
+    fee_config.early_withdrawal_fee_bps = 0;
+    vault.set_fee_config(&admin, &fee_config);
+
+    mint(&token, &attacker, seed + donation);
+    mint(&token, &victim, victim_deposit);
+
+    // Reproduce the classic first-depositor sequence: seed at the minimum,
+    // then donate directly to the vault without calling any vault entrypoint.
+    let attacker_shares = vault.deposit(&attacker, &seed, &0);
+    token_client.transfer(&attacker, &vault.address, &donation);
+
+    assert_eq!(token_client.balance(&vault.address), seed + donation);
+    assert_eq!(
+        vault.total_assets(),
+        seed,
+        "raw token donations must not inflate the accounted share price"
+    );
+    assert_eq!(vault.preview_withdraw(&attacker_shares), seed);
+
+    // Outcome: the victim still enters at the unaffected 1:1 exchange rate,
+    // and the attacker cannot redeem either the donation or the victim's funds.
+    let victim_shares = vault.deposit(&victim, &victim_deposit, &0);
+    assert_eq!(victim_shares, victim_deposit);
+    assert_eq!(vault.preview_withdraw(&attacker_shares), seed);
+
+    vault.withdraw(&attacker, &attacker_shares, &0);
+    assert_eq!(
+        token_client.balance(&attacker),
+        seed,
+        "the attack must lose the donation rather than profit from the victim"
+    );
 }
 
 #[test]
@@ -432,8 +524,21 @@ fn withdrawal_charges_perf_fee_only_on_realized_user_yield() {
     vault.deposit(&user, &deposit, &0);
     vault.grant_role(&admin, &admin, &Role::Manager);
 
+    // Zero the management fee: this test's exact expected numbers predate
+    // fully_vest's real time-advance below, which would otherwise accrue a
+    // small management fee this test isn't about.
+    let mut fee_config: FeeConfig = vault.get_fee_config();
+    fee_config.management_fee_bps = 0;
+    vault.set_fee_config(&admin, &fee_config);
+
     // Double share price in accounting so user has 1000 of realized yield.
+    // A short vesting period lands the report well inside the 1-day
+    // MinLockPeriod, matching this test's "early fee = 2" expectation
+    // (the default 24h vesting window would land exactly at/past the lock
+    // boundary).
+    vault.set_yield_vesting_period(&admin, &(60 * 60));
     vault.report_yield(&admin, &deposit);
+    fully_vest(&env, &vault, &admin);
     // Add liquid reserves so transfer can satisfy the larger withdrawal amount.
     vault.deposit(&liquidity_provider, &deposit, &0);
 
@@ -455,14 +560,19 @@ fn performance_fee_charges_only_realized_yield_not_principal() {
     mint(&token, &user_a, 2_000 * XLM);
     mint(&token, &user_b, 2_000 * XLM);
 
-    // Disable early withdrawal fee so this test isolates performance fee behavior.
+    // Disable early withdrawal and management fees so this test isolates
+    // performance fee behavior. Management fee matters here specifically
+    // because fully_vest below advances real time, which would otherwise
+    // accrue a small but nonzero management fee this test isn't about.
     let mut fee_config: FeeConfig = vault.get_fee_config();
     fee_config.early_withdrawal_fee_bps = 0;
+    fee_config.management_fee_bps = 0;
     vault.set_fee_config(&admin, &fee_config);
 
     vault.grant_role(&admin, &admin, &Role::Manager);
     vault.deposit(&user_a, &(1_000 * XLM), &0);
     vault.report_yield(&admin, &(100 * XLM));
+    fully_vest(&env, &vault, &admin);
 
     // User B enters after yield is already reflected in share price.
     let user_b_shares = vault.deposit(&user_b, &(1_000 * XLM), &0);
@@ -619,10 +729,11 @@ fn withdraw_reverts_when_min_assets_out_is_not_met() {
 // post-fee amount actually transferred, so a caller can use it directly as
 // `min_assets_out` for a fee-bearing withdrawal without tripping slippage.
 //
-// No time is advanced, so no management fee accrues (elapsed = 0) and the
-// preview models every fee the withdrawal applies exactly: the reported yield
-// triggers a performance fee, and remaining inside the MinLockPeriod triggers
-// the early-withdrawal fee.
+// Management fee is zeroed so the preview models every fee the withdrawal
+// applies exactly despite fully_vest below genuinely advancing real time
+// (issue #803's vesting needs a real elapsed window to release the report):
+// the reported yield triggers a performance fee, and remaining inside the
+// MinLockPeriod triggers the early-withdrawal fee.
 #[test]
 fn withdrawal_fee_preview_net_is_slippage_safe_as_min_assets_out() {
     let (env, admin, token, vault, _treasury) = setup();
@@ -631,8 +742,18 @@ fn withdrawal_fee_preview_net_is_slippage_safe_as_min_assets_out() {
     mint(&token, &user, deposit);
     vault.deposit(&user, &deposit, &0);
 
+    let mut fee_config: FeeConfig = vault.get_fee_config();
+    fee_config.management_fee_bps = 0;
+    vault.set_fee_config(&admin, &fee_config);
+
+    // A short vesting period lands the report well inside the 1-day
+    // MinLockPeriod, so the early-withdrawal-fee assertion below still
+    // applies (the default 24h vesting window would land exactly at/past
+    // the lock boundary).
     vault.grant_role(&admin, &admin, &Role::Manager);
+    vault.set_yield_vesting_period(&admin, &(60 * 60));
     vault.report_yield(&admin, &(500 * XLM));
+    fully_vest(&env, &vault, &admin);
     // Back the reported yield with real tokens so the vault can pay it out
     // (report_yield only updates share-price accounting).
     mint(&token, &vault.address, 500 * XLM);
@@ -1138,9 +1259,15 @@ fn test_read_only_queries() {
     assert_eq!(vault.total_shares(), deposit);
     assert_eq!(vault.share_price(), 10_000_000); // 1.0 share price initialized
 
-    // Simulate yield
+    // Simulate yield. Reports vest linearly (issue #803's default: 24h),
+    // so use the minimum allowed window (1h) here, short enough to fully
+    // land while still leaving the rest of DAY/2 comfortably inside the
+    // MinLockPeriod (= DAY) window the early-withdrawal-fee assertion below
+    // needs.
     vault.grant_role(&admin, &admin, &Role::Manager);
+    vault.set_yield_vesting_period(&admin, &(60 * 60));
     vault.report_yield(&admin, &(500 * XLM));
+    fully_vest(&env, &vault, &admin);
 
     assert_eq!(vault.total_shares(), deposit);
     assert_eq!(vault.share_price(), 15_000_000); // 1.5 share price
@@ -1370,10 +1497,11 @@ fn test_harvest_basic() {
     assert!(result.compounded);
     assert_eq!(result.user, user);
 
-    // new_share_balance must be >= shares before harvest (net yield minted new shares)
+    // Yield was already reflected in the existing shares. Harvest charges the
+    // fee by burning only the harvesting user's fee-equivalent shares.
     assert!(
-        result.new_share_balance >= shares_before,
-        "share balance should have grown after compounding"
+        result.new_share_balance < shares_before,
+        "only fee-equivalent shares should be burned from the harvesting user"
     );
 
     // Performance fee must have been sent to treasury (not sitting in accrued fees)
@@ -1428,42 +1556,75 @@ fn test_harvest_zero_yield() {
 }
 
 #[test]
-fn test_harvest_vault() {
-    // report_yield, then harvest_vault collects fees, transfers to treasury, resets counter
+fn per_user_harvest_does_not_dilute_holders_who_did_not_harvest() {
+    // Regression test for #1159. The admin-level harvest_vault entrypoint used
+    // to charge an aggregate performance fee by reducing TotalAssets while
+    // leaving share supply untouched, so a holder who never harvested watched
+    // their share price fall. It was removed; this pins the property that made
+    // removing it safe -- one user harvesting does not move another holder's
+    // share price.
+    let (env, admin, token, vault, _treasury) = setup();
+    let harvester = Address::generate(&env);
+    let passive = Address::generate(&env);
+
+    let deposit = 1_000 * XLM;
+    mint(&token, &harvester, deposit);
+    mint(&token, &passive, deposit);
+    vault.deposit(&harvester, &deposit, &0);
+    vault.deposit(&passive, &deposit, &0);
+
+    // Fund the vault so the fee transfer to the treasury can settle.
+    mint(&token, &vault.address, 500 * XLM);
+
+    vault.grant_role(&admin, &harvester, &Role::Manager);
+    vault.report_yield(&harvester, &(500 * XLM));
+
+    let passive_value_before = vault.share_price() * vault.get_shares(&passive);
+
+    vault.harvest(&harvester);
+
+    let passive_value_after = vault.share_price() * vault.get_shares(&passive);
+
+    assert_eq!(
+        passive_value_after, passive_value_before,
+        "a holder who did not harvest must not lose value when another user harvests"
+    );
+}
+
+#[test]
+fn per_user_harvest_pays_the_treasury_the_full_fee() {
+    // The aggregate entrypoint was removed in #1159, so the per-user path is
+    // now the only route by which the treasury is paid. This asserts it still
+    // collects the whole configured fee, which is what made removal safe
+    // rather than a revenue loss.
     let (env, admin, token, vault, treasury) = setup();
     let user = Address::generate(&env);
     let deposit = 1_000 * XLM;
     mint(&token, &user, deposit);
     vault.deposit(&user, &deposit, &0);
 
-    // Mint extra tokens into vault so the treasury transfer can succeed.
     mint(&token, &vault.address, 500 * XLM);
 
-    vault.grant_role(&admin, &admin, &Role::Manager);
+    vault.grant_role(&admin, &user, &Role::Manager);
     let yield_amount = 500 * XLM;
-    vault.report_yield(&admin, &yield_amount);
+    vault.report_yield(&user, &yield_amount);
+    fully_vest(&env, &vault, &user);
 
-    let result = vault.harvest_vault(&admin);
-
-    assert_eq!(result.total_gross_yield, yield_amount);
-    // 10% performance fee
-    assert_eq!(result.total_fee_collected, 50 * XLM);
-    assert_eq!(result.total_net_yield, 450 * XLM);
-    assert_eq!(result.positions_harvested, 1);
-
-    // Fee must be at treasury, not sitting in accrued fees
     let treasury_token = token::Client::new(&env, &token.address);
-    let treasury_balance = treasury_token.balance(&treasury);
-    assert!(
-        treasury_balance >= 50 * XLM,
-        "treasury should have received harvest_vault fee"
-    );
+    let before = treasury_token.balance(&treasury);
 
-    // Counter should be reset: a second harvest_vault returns zeros
-    let second = vault.harvest_vault(&admin);
-    assert_eq!(second.total_gross_yield, 0);
-    assert_eq!(second.total_fee_collected, 0);
-    assert_eq!(second.positions_harvested, 0);
+    let result = vault.harvest(&user);
+
+    let collected = treasury_token.balance(&treasury) - before;
+
+    assert_eq!(
+        collected, result.performance_fee,
+        "treasury must receive exactly the fee the harvest reported"
+    );
+    assert!(
+        collected > 0,
+        "a positive yield must still produce a treasury fee"
+    );
 }
 
 #[test]
@@ -1504,6 +1665,7 @@ fn test_harvest_fee_calculation() {
     vault.grant_role(&admin, &admin, &Role::Manager);
     let yield_amount = 1_000 * XLM;
     vault.report_yield(&admin, &yield_amount);
+    fully_vest(&env, &vault, &admin);
 
     let result = vault.harvest(&user);
 
@@ -1533,15 +1695,79 @@ fn test_harvest_resets_user_yield_to_zero() {
 
     vault.grant_role(&admin, &admin, &Role::Manager);
     vault.report_yield(&admin, &(300 * XLM));
+    fully_vest(&env, &vault, &admin);
 
     let first = vault.harvest(&user);
     assert_eq!(first.gross_yield, 300 * XLM);
     assert!(first.compounded);
 
-    // Second harvest on the same user should return zeros
+    // Second harvest on the same user should return zeros (after the
+    // minimum harvest interval has elapsed).
+    advance_time(&env, vault.get_min_harvest_interval());
     let second = vault.harvest(&user);
     assert_eq!(second.gross_yield, 0);
     assert!(!second.compounded);
+}
+
+#[test]
+fn test_harvest_rate_limited_within_interval() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    let deposit = 1_000 * XLM;
+    mint(&token, &user, deposit);
+    vault.deposit(&user, &deposit, &0);
+
+    vault.grant_role(&admin, &admin, &Role::Manager);
+    vault.report_yield(&admin, &(300 * XLM));
+    fully_vest(&env, &vault, &admin);
+
+    vault.harvest(&user);
+    advance_time(&env, vault.get_min_harvest_interval() - 1);
+    // TimelockNotReady (#12): the interval has not elapsed yet.
+    assert!(vault.try_harvest(&user).is_err());
+
+    advance_time(&env, 1);
+    assert!(vault.try_harvest(&user).is_ok());
+}
+
+#[test]
+fn test_harvest_rate_limit_is_per_user() {
+    let (env, _admin, token, vault, _treasury) = setup();
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    mint(&token, &alice, 1_000 * XLM);
+    mint(&token, &bob, 1_000 * XLM);
+    vault.deposit(&alice, &(1_000 * XLM), &0);
+    vault.deposit(&bob, &(1_000 * XLM), &0);
+
+    // Timestamp 0 is the contract's "never harvested" sentinel.
+    advance_time(&env, 1);
+    vault.harvest(&alice);
+    // Alice's harvest must not block Bob.
+    assert!(vault.try_harvest(&bob).is_ok());
+    assert!(vault.try_harvest(&alice).is_err());
+}
+
+#[test]
+fn test_set_min_harvest_interval_admin_only_and_bounded() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let outsider = Address::generate(&env);
+    assert_eq!(vault.get_min_harvest_interval(), 3600);
+
+    assert!(vault.try_set_min_harvest_interval(&outsider, &60).is_err());
+    assert!(vault
+        .try_set_min_harvest_interval(&admin, &(7 * 24 * 3600 + 1))
+        .is_err());
+
+    vault.set_min_harvest_interval(&admin, &0);
+    assert_eq!(vault.get_min_harvest_interval(), 0);
+
+    // With the limit disabled, back-to-back harvests succeed.
+    let user = Address::generate(&env);
+    mint(&token, &user, 1_000 * XLM);
+    vault.deposit(&user, &(1_000 * XLM), &0);
+    vault.harvest(&user);
+    assert!(vault.try_harvest(&user).is_ok());
 }
 
 #[test]
@@ -1604,8 +1830,7 @@ fn test_harvest_impairment_no_fee_charged() {
 }
 
 #[test]
-fn test_harvest_new_share_balance_increases() {
-    // After harvest, user's share balance should be greater than before
+fn harvest_fee_burns_only_the_harvesting_users_shares() {
     let (env, admin, token, vault, _treasury) = setup();
     let user = Address::generate(&env);
     let deposit = 1_000 * XLM;
@@ -1616,19 +1841,63 @@ fn test_harvest_new_share_balance_increases() {
 
     vault.grant_role(&admin, &admin, &Role::Manager);
     vault.report_yield(&admin, &(500 * XLM));
+    fully_vest(&env, &vault, &admin);
 
-    let shares_before = vault.get_shares(&admin);
-    let result = vault.harvest(&admin);
+    let shares_before = vault.get_shares(&user);
+    let result = vault.harvest(&user);
 
     assert!(
-        result.new_share_balance >= shares_before,
-        "share balance must not decrease after harvest with positive yield"
+        result.new_share_balance < shares_before,
+        "the performance fee must be charged in the harvesting user's shares"
     );
     assert_eq!(
         result.new_share_balance,
-        vault.get_shares(&admin),
+        vault.get_shares(&user),
         "new_share_balance in result must match on-chain balance"
     );
+}
+
+#[test]
+fn performance_fee_does_not_dilute_passive_holders() {
+    let (env, admin, token, vault, treasury) = setup();
+    let harvester = Address::generate(&env);
+    let passive_holder = Address::generate(&env);
+    let deposit = 1_000 * XLM;
+    let yield_amount = 200 * XLM;
+
+    mint(&token, &harvester, deposit);
+    mint(&token, &passive_holder, deposit);
+    vault.deposit(&harvester, &deposit, &0);
+    vault.deposit(&passive_holder, &deposit, &0);
+
+    vault.grant_role(&admin, &admin, &Role::Manager);
+    mint(&token, &vault.address, yield_amount);
+    vault.report_yield(&admin, &yield_amount);
+    fully_vest(&env, &vault, &admin);
+
+    let passive_value_before = vault.get_balance(&passive_holder);
+    let share_price_before = vault.share_price();
+    let treasury_before = token::Client::new(&env, &token.address).balance(&treasury);
+
+    let result = vault.harvest(&harvester);
+
+    let share_price_after = vault.share_price();
+    let passive_value_after = vault.get_balance(&passive_holder);
+    let treasury_after = token::Client::new(&env, &token.address).balance(&treasury);
+
+    assert!(
+        result.performance_fee > 0,
+        "the regression must exercise a fee"
+    );
+    assert!(
+        share_price_after >= share_price_before,
+        "one user's performance fee must not lower the exchange rate"
+    );
+    assert!(
+        passive_value_after >= passive_value_before,
+        "a passive holder must not lose value when another user harvests"
+    );
+    assert_eq!(treasury_after - treasury_before, result.performance_fee);
 }
 
 #[test]
@@ -1787,6 +2056,131 @@ fn get_min_deposit_returns_configured_value() {
 }
 
 // ---------------------------------------------------------------------------
+// Cap-change event emission (issue #1354): set_max_deposit/set_min_deposit
+// were silent on-chain; the off-chain indexer needs a CAP_CHG event to
+// reconstruct config state without extra RPC calls.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn set_max_deposit_emits_cap_changed_event() {
+    let (env, admin, _token, vault, _treasury) = setup();
+
+    vault.set_max_deposit(&admin, &(500 * XLM));
+
+    let events = env.events().all();
+    let (contract_id, topics, data) = events
+        .last()
+        .expect("set_max_deposit must emit an event")
+        .clone();
+    assert_eq!(contract_id, vault.address);
+
+    let topic0: Symbol = topics.get(0).unwrap().into_val(&env);
+    let topic1: Symbol = topics.get(1).unwrap().into_val(&env);
+    let topic2: Address = topics.get(2).unwrap().into_val(&env);
+    assert_eq!(topic0, Symbol::new(&env, "VAULT"));
+    assert_eq!(topic1, Symbol::new(&env, "CAP_CHG"));
+    assert_eq!(topic2, admin);
+
+    let decoded: crate::CapChangedEventData = data.into_val(&env);
+    assert_eq!(decoded.field, Symbol::new(&env, "MAX_DEP"));
+    assert_eq!(decoded.old_value, i128::MAX);
+    assert_eq!(decoded.new_value, 500 * XLM);
+}
+
+#[test]
+fn set_min_deposit_emits_cap_changed_event() {
+    let (env, admin, _token, vault, _treasury) = setup();
+
+    vault.set_min_deposit(&admin, &(10 * XLM));
+
+    let events = env.events().all();
+    let (contract_id, topics, data) = events
+        .last()
+        .expect("set_min_deposit must emit an event")
+        .clone();
+    assert_eq!(contract_id, vault.address);
+
+    let topic1: Symbol = topics.get(1).unwrap().into_val(&env);
+    assert_eq!(topic1, Symbol::new(&env, "CAP_CHG"));
+
+    let decoded: crate::CapChangedEventData = data.into_val(&env);
+    assert_eq!(decoded.field, Symbol::new(&env, "MIN_DEP"));
+    assert_eq!(decoded.old_value, 0);
+    assert_eq!(decoded.new_value, 10 * XLM);
+}
+
+#[test]
+fn set_max_deposit_event_old_value_reflects_prior_setting() {
+    let (env, admin, _token, vault, _treasury) = setup();
+
+    vault.set_max_deposit(&admin, &(500 * XLM));
+    vault.set_max_deposit(&admin, &(750 * XLM));
+
+    let events = env.events().all();
+    let (_, _, data) = events
+        .last()
+        .expect("second set_max_deposit must emit")
+        .clone();
+    let decoded: crate::CapChangedEventData = data.into_val(&env);
+    assert_eq!(
+        decoded.old_value,
+        500 * XLM,
+        "must reflect the PRIOR cap, not a default"
+    );
+    assert_eq!(decoded.new_value, 750 * XLM);
+}
+
+// ---------------------------------------------------------------------------
+// MaxDeposit safe-default behaviour (issue #1497)
+//
+// `deposit_internal` used to fall back to `i128::MAX` when `DataKey::MaxDeposit`
+// was absent, silently lifting the guarded-launch cap after a botched migration.
+// The fix changes the default to 0 — "deposits closed" — matching the contract
+// invariant that the cap must be explicitly configured.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn deposit_fails_when_max_deposit_key_is_absent() {
+    let (env, _admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    mint(&token, &user, 100 * XLM);
+
+    // Remove the MaxDeposit key from contract storage to simulate a migration
+    // that forgot to set it.
+    env.as_contract(&vault.address, || {
+        env.storage().instance().remove(&crate::DataKey::MaxDeposit);
+    });
+
+    // Any deposit must now be rejected (amount > 0 == amount > missing cap = 0).
+    assert!(
+        vault.try_deposit(&user, &(10 * XLM), &0).is_err(),
+        "deposit must fail when MaxDeposit key is absent"
+    );
+}
+
+#[test]
+fn get_max_deposit_returns_zero_when_key_is_absent() {
+    let (env, _admin, _token, vault, _treasury) = setup();
+
+    env.as_contract(&vault.address, || {
+        env.storage().instance().remove(&crate::DataKey::MaxDeposit);
+    });
+
+    // ERC-4626 max_deposit must also return 0 (deposits unavailable).
+    let dummy_user = Address::generate(&env);
+    assert_eq!(
+        vault.max_deposit(&dummy_user),
+        0,
+        "max_deposit must return 0 when cap key is absent"
+    );
+    assert_eq!(
+        vault.get_max_deposit(),
+        0,
+        "get_max_deposit must return 0 when cap key is absent"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Emergency Withdraw All Positions Tests (issue #736)
 // ---------------------------------------------------------------------------
 
@@ -1875,6 +2269,115 @@ fn emergency_withdraw_all_with_no_positions_returns_empty() {
 
     assert_eq!(result.succeeded.len(), 0);
     assert_eq!(result.failed.len(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Emergency withdrawal under adverse conditions (issue: emergency path
+// hardening). These pin down the exact boundary of the escape hatch: what
+// unlocks it, what a failing adapter does to it, and that it can never pay
+// out more than a caller's own entitlement.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn emergency_withdraw_blocked_by_degraded_source_failures_alone() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    mint(&token, &user, 500 * XLM);
+    vault.deposit(&user, &(500 * XLM), &0);
+
+    // Three consecutive adapter failures trip the source-failure breaker to
+    // `DepositsHalted` (see `breaker::note_source_failure`,
+    // `DEFAULT_MAX_SOURCE_FAILURES == 3`).
+    vault.record_source_failure(&admin);
+    vault.record_source_failure(&admin);
+    vault.record_source_failure(&admin);
+    assert_eq!(
+        vault.get_breaker_status().severity,
+        Severity::DepositsHalted
+    );
+
+    // A degraded yield source on its own is documented as *not* sufficient
+    // to unlock the emergency exit — only an explicit pause or an escalation
+    // all the way to `FullHalt` does (see `emergency_withdraw_internal`).
+    // This pins down the precise circumstance where a user cannot yet
+    // emergency-exit.
+    let result = vault.try_emergency_withdraw(&user);
+    assert!(
+        result.is_err(),
+        "a merely-degraded vault (DepositsHalted) must not unlock emergency_withdraw"
+    );
+}
+
+#[test]
+fn emergency_withdraw_recovers_principal_once_degraded_state_escalates_to_full_halt() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    mint(&token, &user, 500 * XLM);
+    vault.deposit(&user, &(500 * XLM), &0);
+
+    vault.record_source_failure(&admin);
+    vault.record_source_failure(&admin);
+    vault.record_source_failure(&admin);
+
+    // Escalating the degraded state to FullHalt opens the emergency path
+    // without ever calling `pause()`.
+    vault.guardian_trip_breaker(&admin);
+    assert!(!vault.is_paused());
+    assert_eq!(vault.get_breaker_status().severity, Severity::FullHalt);
+
+    let returned = vault.emergency_withdraw(&user);
+    assert_eq!(
+        returned,
+        500 * XLM,
+        "user must recover their full principal"
+    );
+}
+
+#[test]
+fn emergency_withdraw_all_unwinds_healthy_positions_when_one_adapter_fails_while_paused() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    mint(&token, &user, 1_000 * XLM);
+    vault.deposit(&user, &(1_000 * XLM), &0);
+
+    let aave = symbol_short!("aave");
+    let blend = symbol_short!("blend");
+    // `aave`'s recorded allocation is deliberately unrecoverable (simulates a
+    // failing adapter): unwinding it would overflow the vault's reserves.
+    vault.record_source_allocation(&admin, &aave, &i128::MAX);
+    vault.record_source_allocation(&admin, &blend, &(400 * XLM));
+
+    vault.pause(&admin);
+    let result = vault.emergency_withdraw_all(&user);
+
+    assert_eq!(
+        result.failed.len(),
+        1,
+        "the failing adapter must not block others"
+    );
+    assert_eq!(result.failed.get(0).unwrap().protocol, aave);
+    assert_eq!(result.succeeded.len(), 1);
+    assert_eq!(result.succeeded.get(0).unwrap().protocol, blend);
+}
+
+#[test]
+fn emergency_withdraw_cannot_be_claimed_twice_for_same_principal() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let user = Address::generate(&env);
+    mint(&token, &user, 1_000 * XLM);
+    vault.deposit(&user, &(1_000 * XLM), &0);
+
+    vault.pause(&admin);
+    let first = vault.emergency_withdraw(&user);
+    assert_eq!(first, 1_000 * XLM);
+
+    // Principal was zeroed by the first call; a second attempt must not pay
+    // out again — no emergency path may exceed the caller's entitlement.
+    let second = vault.try_emergency_withdraw(&user);
+    assert!(
+        second.is_err(),
+        "a second emergency_withdraw for the same user must not pay out again"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2000,7 +2503,6 @@ fn admin_entrypoints_reject_outsider() {
         vault.try_transfer_admin(&outsider, &successor),
         "transfer_admin"
     );
-    assert_rejected!(vault.try_harvest_vault(&outsider), "harvest_vault");
     assert_rejected!(vault.try_rebalance(&outsider), "rebalance");
     assert_rejected!(
         vault.try_record_source_allocation(&outsider, &source_id, &(1_000 * XLM)),
@@ -2072,7 +2574,6 @@ fn admin_entrypoints_require_admin_signature() {
         vault.try_transfer_admin(&admin, &successor),
         "transfer_admin"
     );
-    assert_rejected!(vault.try_harvest_vault(&admin), "harvest_vault");
     assert_rejected!(vault.try_rebalance(&admin), "rebalance");
     assert_rejected!(
         vault.try_record_source_allocation(&admin, &source_id, &(1_000 * XLM)),
@@ -2105,7 +2606,6 @@ fn admin_entrypoints_accept_then_reject_revoked_admin() {
     vault.set_emergency_fee(&delegated_admin, &100);
     bind_strategy(&vault, &delegated_admin, &strategy_id);
     vault.set_rebalance_cooldown(&delegated_admin, &0);
-    vault.harvest_vault(&delegated_admin);
     vault.record_source_allocation(&delegated_admin, &source_id, &(1_000 * XLM));
     vault.rebalance(&delegated_admin);
     vault.collect_fees(&delegated_admin);
@@ -2184,10 +2684,6 @@ fn admin_entrypoints_accept_then_reject_revoked_admin() {
     assert_rejected!(
         vault.try_transfer_admin(&delegated_admin, &successor),
         "transfer_admin after Admin revoke"
-    );
-    assert_rejected!(
-        vault.try_harvest_vault(&delegated_admin),
-        "harvest_vault after Admin revoke"
     );
     assert_rejected!(
         vault.try_rebalance(&delegated_admin),
@@ -2329,6 +2825,90 @@ fn operator_entrypoints_require_signature() {
     assert_rejected!(vault.try_rebalance(&operator), "rebalance");
 }
 
+// ---------------------------------------------------------------------------
+// Guardian emergency pause (issue #1387): a Guardian can pause deposits and
+// withdrawals immediately, with no timelock delay, during an active exploit.
+// This is the asymmetric safety design documented on `Role::Guardian`
+// (access_control's module docs, issue #820): Guardian can only ever make
+// the vault safer, never riskier, and reversing a Guardian pause requires
+// Admin via `unpause`.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn guardian_can_pause_immediately_without_admin() {
+    let (env, admin, _token, vault, _treasury) = setup();
+    let guardian = Address::generate(&env);
+    vault.grant_role(&admin, &guardian, &Role::Guardian);
+
+    // No timelock wait of any kind — a single call pauses the vault.
+    assert!(!vault.is_paused());
+    vault.pause(&guardian);
+    assert!(vault.is_paused());
+}
+
+#[test]
+fn guardian_pause_blocks_deposits_and_withdrawals_immediately() {
+    let (env, admin, token, vault, _treasury) = setup();
+    let guardian = Address::generate(&env);
+    vault.grant_role(&admin, &guardian, &Role::Guardian);
+
+    let user = Address::generate(&env);
+    mint(&token, &user, 1_000 * XLM);
+    vault.deposit(&user, &(500 * XLM), &0);
+
+    vault.pause(&guardian);
+
+    assert_rejected!(vault.try_deposit(&user, &(100 * XLM), &0), "deposit");
+    assert_rejected!(vault.try_withdraw(&user, &(100 * XLM), &0), "withdraw");
+}
+
+#[test]
+fn non_guardian_non_admin_cannot_pause() {
+    let (env, admin, _token, vault, _treasury) = setup();
+    let outsider = Address::generate(&env);
+    // Sanity: outsider holds no role at all, not even a weaker one.
+    let _ = &admin;
+
+    assert_rejected!(vault.try_pause(&outsider), "pause");
+    assert!(!vault.is_paused());
+}
+
+#[test]
+fn guardian_pause_does_not_block_emergency_withdraw() {
+    // The Guardian-triggered pause must leave the emergency exit open —
+    // pausing deposits/withdrawals must never also trap funds (see
+    // `emergency_withdraw_internal`'s doc comment: "a breaker that stops
+    // users from leaving is a trap, not a safety device").
+    let (env, admin, token, vault, _treasury) = setup();
+    let guardian = Address::generate(&env);
+    vault.grant_role(&admin, &guardian, &Role::Guardian);
+
+    let user = Address::generate(&env);
+    let deposit_amount = 1_000 * XLM;
+    mint(&token, &user, deposit_amount);
+    vault.deposit(&user, &deposit_amount, &0);
+
+    vault.pause(&guardian);
+
+    let returned = vault.emergency_withdraw(&user);
+    assert_eq!(returned, deposit_amount);
+    assert_eq!(vault.get_balance(&user), 0);
+}
+
+#[test]
+fn guardian_cannot_unpause() {
+    // The Guardian asymmetry: Guardian can make the vault safer (pause) but
+    // never riskier (unpause) — reversing a Guardian action always requires
+    // a higher role (Admin).
+    let (env, admin, _token, vault, _treasury) = setup();
+    let guardian = Address::generate(&env);
+    vault.grant_role(&admin, &guardian, &Role::Guardian);
+
+    vault.pause(&guardian);
+    assert_rejected!(vault.try_unpause(&guardian), "unpause");
+    assert!(vault.is_paused());
+}
+
 #[test]
 fn deposit_without_user_signature_is_rejected() {
     let (env, _admin, token, vault, _treasury) = setup();
@@ -2408,5 +2988,966 @@ fn measure_reentrancy_guard_resource_cost_on_deposit_and_withdraw() {
     std::println!(
         "reentrancy_guard_deposit_cpu={deposit_cpu} reentrancy_guard_deposit_mem={deposit_mem} \
          reentrancy_guard_withdraw_cpu={withdraw_cpu} reentrancy_guard_withdraw_mem={withdraw_mem}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Upgrade posture (see docs/security/upgrade-policy.md): the vault is
+// upgradeable only through a timelocked, Upgrader-gated wasm swap. Holding
+// `Role::Admin` alone is not sufficient, and execution cannot happen before
+// the proposed ETA matures.
+// ---------------------------------------------------------------------------
+
+#[test]
+#[should_panic]
+fn propose_upgrade_rejects_caller_without_upgrader_role() {
+    let (env, admin, _token, vault, _treasury) = setup();
+    let new_hash = BytesN::from_array(&env, &[7u8; 32]);
+    let eta = env.ledger().timestamp() + 200_000;
+
+    // `admin` holds Role::Admin but was never granted Role::Upgrader.
+    vault.propose_upgrade(&admin, &new_hash, &eta);
+}
+
+#[test]
+fn propose_upgrade_rejects_delay_shorter_than_minimum() {
+    let (env, admin, _token, vault, _treasury) = setup();
+    vault.grant_role(&admin, &admin, &Role::Upgrader);
+
+    let new_hash = BytesN::from_array(&env, &[7u8; 32]);
+    // MIN_UPGRADE_DELAY_VAULT is 172_800s (48h); this eta is far too soon.
+    let too_soon_eta = env.ledger().timestamp() + 60;
+
+    let result = vault.try_propose_upgrade(&admin, &new_hash, &too_soon_eta);
+    assert!(
+        result.is_err(),
+        "propose_upgrade must enforce the 48h minimum timelock delay"
+    );
+}
+
+#[test]
+fn execute_upgrade_before_eta_is_rejected_even_for_upgrader() {
+    let (env, admin, _token, vault, _treasury) = setup();
+    vault.grant_role(&admin, &admin, &Role::Upgrader);
+
+    let new_hash = BytesN::from_array(&env, &[7u8; 32]);
+    let eta = env.ledger().timestamp() + 172_800; // MIN_UPGRADE_DELAY_VAULT
+    vault.propose_upgrade(&admin, &new_hash, &eta);
+
+    // Before maturity, execution must fail regardless of caller or hash.
+    let early_result = vault.try_execute_upgrade(&admin, &new_hash);
+    assert!(
+        early_result.is_err(),
+        "execute_upgrade must reject before the pending upgrade's ETA"
+    );
+
+    advance_time(&env, 172_800);
+
+    // Once matured, the timelock no longer blocks execution — only a hash
+    // mismatch would. Using the wrong hash here isolates that the ETA gate
+    // (not the wasm hash) was the reason the earlier call failed.
+    let wrong_hash = BytesN::from_array(&env, &[9u8; 32]);
+    let matured_wrong_hash_result = vault.try_execute_upgrade(&admin, &wrong_hash);
+    assert!(
+        matured_wrong_hash_result.is_err(),
+        "execute_upgrade must still validate the wasm hash after maturity"
+    );
+
+    // The pending upgrade must remain untouched since no execution succeeded.
+    let pending = vault
+        .get_pending_upgrade()
+        .expect("pending upgrade must persist");
+    assert_eq!(pending.wasm_hash, new_hash);
+    assert_eq!(pending.eta, eta);
+}
+
+// ---------------------------------------------------------------------------
+// Property-based invariant test suite (proptest)
+// ---------------------------------------------------------------------------
+mod proptests {
+    use super::*;
+    use crate::conversion;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Property 1a: Pure conversion round-trip invariant
+        /// `shares_to_assets_down(assets_to_shares_down(a, TA, TS), TA + a, TS + shares) <= a`
+        /// Converted assets never exceed original assets for any initial assets and shares.
+        #[test]
+        fn prop_pure_conversion_roundtrip(
+            initial_assets in 1_i128..1_000_000_000 * XLM,
+            initial_shares in 1_i128..1_000_000_000 * XLM,
+            deposit_amount in nester_common::MIN_DEPOSIT_AMOUNT..100_000_000 * XLM,
+        ) {
+            let shares_minted = conversion::assets_to_shares_down(
+                deposit_amount,
+                initial_assets,
+                initial_shares,
+            ).unwrap();
+
+            let assets_back = conversion::shares_to_assets_down(
+                shares_minted,
+                initial_assets + deposit_amount,
+                initial_shares + shares_minted,
+            ).unwrap();
+
+            prop_assert!(
+                assets_back <= deposit_amount,
+                "Round-trip assets returned ({assets_back}) must not exceed deposited ({deposit_amount})"
+            );
+        }
+
+        /// Property 1b: Full contract deposit-then-withdraw round-trip invariant
+        /// `withdraw(shares(deposit(a))) <= a`
+        /// Withdrawing immediately minted shares never returns more than the deposited amount.
+        #[test]
+        fn prop_contract_deposit_withdraw_roundtrip(
+            deposit_amount in nester_common::MIN_DEPOSIT_AMOUNT..1_000_000 * XLM,
+        ) {
+            let (env, admin, token, vault, _treasury) = setup();
+            let user = Address::generate(&env);
+            mint(&token, &user, deposit_amount);
+
+            // Disable early-withdrawal fee to isolate rounding math
+            let mut fee_config = vault.get_fee_config();
+            fee_config.early_withdrawal_fee_bps = 0;
+            vault.set_fee_config(&admin, &fee_config);
+
+            let initial_user_token_bal = token::Client::new(&env, &token.address).balance(&user);
+
+            let shares_minted = vault.deposit(&user, &deposit_amount, &0);
+            vault.withdraw(&user, &shares_minted, &0);
+
+            let final_user_token_bal = token::Client::new(&env, &token.address).balance(&user);
+            prop_assert!(
+                final_user_token_bal <= initial_user_token_bal,
+                "User balance after deposit & withdraw ({final_user_token_bal}) must be <= initial ({initial_user_token_bal})"
+            );
+        }
+
+        /// Property 2: Economic Invariant — No value creation across multi-user sequences
+        /// Across randomized deposit and withdrawal sequences with optional yield,
+        /// cumulative assets returned to users never exceeds total deposited + positive yield.
+        #[test]
+        fn prop_no_value_creation_multi_user(
+            dep1 in nester_common::MIN_DEPOSIT_AMOUNT..500_000 * XLM,
+            dep2 in nester_common::MIN_DEPOSIT_AMOUNT..500_000 * XLM,
+            yield_amount in 0_i128..100_000 * XLM,
+            withdraw_pct_1 in 1_u32..100_u32,
+            withdraw_pct_2 in 1_u32..100_u32,
+        ) {
+            let (env, admin, token, vault, _treasury) = setup();
+            let alice = Address::generate(&env);
+            let bob = Address::generate(&env);
+
+            mint(&token, &alice, dep1);
+            mint(&token, &bob, dep2);
+
+            // User 1 deposits
+            let alice_shares = vault.deposit(&alice, &dep1, &0);
+
+            // Report yield if any
+            if yield_amount > 0 {
+                vault.grant_role(&admin, &admin, &Role::Manager);
+                vault.report_yield(&admin, &yield_amount);
+                mint(&token, &vault.address, yield_amount);
+            }
+
+            // User 2 deposits
+            let bob_shares = vault.deposit(&bob, &dep2, &0);
+
+            // Partial or full withdrawals
+            let alice_withdraw_shares = alice_shares * (withdraw_pct_1 as i128) / 100;
+            let bob_withdraw_shares = bob_shares * (withdraw_pct_2 as i128) / 100;
+
+            if alice_withdraw_shares > 0 {
+                vault.withdraw(&alice, &alice_withdraw_shares, &0);
+            }
+            if bob_withdraw_shares > 0 {
+                vault.withdraw(&bob, &bob_withdraw_shares, &0);
+            }
+
+            let alice_bal = token::Client::new(&env, &token.address).balance(&alice);
+            let bob_bal = token::Client::new(&env, &token.address).balance(&bob);
+
+            let total_received = alice_bal + bob_bal;
+            let max_possible = dep1 + dep2 + yield_amount;
+
+            prop_assert!(
+                total_received <= max_possible,
+                "Total assets withdrawn ({total_received}) exceeds total deposited + yield ({max_possible})"
+            );
+        }
+
+        /// Property 3: Share Price Monotonicity under positive yield & exact halving under 50% impairment
+        #[test]
+        fn prop_share_price_monotonicity_and_impairment(
+            initial_deposit in nester_common::MIN_DEPOSIT_AMOUNT..1_000_000 * XLM,
+            yield_pct in 1_i128..100_i128,
+        ) {
+            let (env, admin, token, vault, _treasury) = setup();
+            let user = Address::generate(&env);
+            mint(&token, &user, initial_deposit);
+            vault.deposit(&user, &initial_deposit, &0);
+
+            let price_before = vault.share_price();
+
+            // Positive yield increases share price, once vested (issue
+            // #803's linear vesting means it is not reflected instantly).
+            let yield_val = initial_deposit * yield_pct / 100;
+            vault.grant_role(&admin, &admin, &Role::Manager);
+            vault.report_yield(&admin, &yield_val);
+            fully_vest(&env, &vault, &admin);
+
+            let price_after_yield = vault.share_price();
+            prop_assert!(
+                price_after_yield > price_before,
+                "Share price after positive yield ({price_after_yield}) must be > before ({price_before})"
+            );
+
+            // Impairment: loss equal to 50% of current total assets halves share price
+            let current_total_assets = vault.get_total_deposits();
+            let loss = current_total_assets / 2;
+            vault.report_yield(&admin, &(-loss));
+
+            let price_after_impairment = vault.share_price();
+            // Expected price after 50% loss: half of price_after_yield
+            let expected_halved_price = price_after_yield / 2;
+
+            prop_assert!(
+                (price_after_impairment - expected_halved_price).abs() <= 1,
+                "Share price after 50% impairment ({price_after_impairment}) must equal half of post-yield price ({expected_halved_price}) within rounding tolerance",
+                price_after_impairment = price_after_impairment,
+                expected_halved_price = expected_halved_price
+            );
+
+            // Impaired withdrawal charges zero performance fee
+            let shares = vault.get_shares(&user);
+            let fee_preview = vault.withdrawal_fee_preview(&user, &shares);
+            prop_assert_eq!(
+                fee_preview.performance_fee_deducted,
+                0,
+                "Impaired position must be charged 0 performance fee"
+            );
+        }
+
+        /// Property 4: Inflation attack resistance / First-depositor protection
+        ///
+        /// ERC-4626 Inflation Attack Scenario:
+        /// 1. Attacker deposits a tiny amount (MIN_DEPOSIT_AMOUNT = 10_000_000).
+        /// 2. Attacker inflates vault assets via yield report / direct transfer.
+        /// 3. Victim attempts to deposit `b`.
+        ///
+        /// Mitigation Verification:
+        /// - If victim specifies `min_shares_out > 0` and the ratio would round victim's shares to 0,
+        ///   `deposit` panics with `SlippageExceeded` (protecting victim funds from being stolen).
+        /// - If victim deposits enough assets to receive shares (> 0), victim receives their exact
+        ///   proportional value upon withdrawal, preventing value theft by the first depositor.
+        #[test]
+        fn prop_first_depositor_inflation_attack_resistance(
+            attacker_deposit in nester_common::MIN_DEPOSIT_AMOUNT..(nester_common::MIN_DEPOSIT_AMOUNT * 2),
+            direct_transfer in 1_000 * XLM..100_000 * XLM,
+            victim_deposit in nester_common::MIN_DEPOSIT_AMOUNT..50_000 * XLM,
+        ) {
+            let (env, admin, token, vault, _treasury) = setup();
+            let attacker = Address::generate(&env);
+            let victim = Address::generate(&env);
+
+            mint(&token, &attacker, attacker_deposit + direct_transfer);
+            mint(&token, &victim, victim_deposit);
+
+            // 1. Attacker makes initial small deposit
+            let attacker_shares = vault.deposit(&attacker, &attacker_deposit, &0);
+            prop_assert!(attacker_shares > 0);
+
+            // 2. Attacker inflates vault assets via yield report / direct transfer
+            vault.grant_role(&admin, &admin, &Role::Manager);
+            vault.report_yield(&admin, &direct_transfer);
+            mint(&token, &vault.address, direct_transfer);
+
+            // 3. Check victim deposit behavior
+            let total_assets = vault.get_total_deposits();
+            let total_shares = vault.get_shares(&attacker);
+
+            // Pure math preview of expected shares for victim
+            let expected_victim_shares = conversion::assets_to_shares_down(
+                victim_deposit,
+                total_assets,
+                total_shares,
+            ).unwrap();
+
+            if expected_victim_shares == 0 {
+                // If victim's deposit is diluted to 0 shares by the inflation,
+                // passing min_shares_out = 1 must revert with SlippageExceeded, protecting victim.
+                let try_res = vault.try_deposit(&victim, &victim_deposit, &1);
+                prop_assert!(
+                    try_res.is_err(),
+                    "Deposit rounding to 0 shares must be rejected when min_shares_out > 0"
+                );
+            } else {
+                // If victim receives shares (>0), victim must be able to redeem assets proportionally
+                let victim_shares = vault.deposit(&victim, &victim_deposit, &0);
+                prop_assert_eq!(victim_shares, expected_victim_shares);
+
+                // Gross redeemable assets (preview_withdraw returns gross share value)
+                let victim_gross_redeemable = vault.preview_withdraw(&victim_shares);
+                let total_assets_now = total_assets + victim_deposit;
+                let total_shares_now = total_shares + victim_shares;
+                let expected_redeemable = conversion::shares_to_assets_down(
+                    victim_shares,
+                    total_assets_now,
+                    total_shares_now,
+                ).unwrap();
+
+                prop_assert!(
+                    victim_gross_redeemable == expected_redeemable,
+                    "Victim gross redeemable assets ({victim_gross_redeemable}) must equal expected share of vault ({expected_redeemable})",
+                    victim_gross_redeemable = victim_gross_redeemable,
+                    expected_redeemable = expected_redeemable
+                );
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Time-locked savings vault (issue #802)
+// ---------------------------------------------------------------------------
+
+mod locks_test {
+    use super::*;
+    use crate::locks::LockTier;
+
+    const THIRTY_DAYS: u64 = 30 * DAY;
+    const NINETY_DAYS: u64 = 90 * DAY;
+
+    #[test]
+    fn deposit_locked_creates_a_position_at_the_tier_boost() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        assert_eq!(lock_id, 0);
+
+        let view = vault.get_locked_positions(&user);
+        assert_eq!(view.positions.len(), 1);
+        let position = view.positions.get(0).unwrap();
+        assert_eq!(position.shares, 500 * XLM);
+        assert_eq!(position.boost_bps, 11_000);
+        assert_eq!(position.unlock_at, position.created_at + THIRTY_DAYS);
+        assert_eq!(view.total_locked_shares, 500 * XLM);
+
+        // Locked shares still count toward the total balance...
+        assert_eq!(vault.get_balance(&user), 500 * XLM);
+        // ...but are not free to withdraw as flexible shares.
+        let result = vault.try_withdraw(&user, &XLM, &0);
+        assert!(
+            result.is_err(),
+            "withdraw must reject shares that are locked"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #19)")]
+    fn deposit_locked_rejects_a_duration_not_matching_any_tier() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        vault.deposit_locked(&user, &(500 * XLM), &0, &(THIRTY_DAYS + 1));
+    }
+
+    #[test]
+    #[should_panic]
+    fn deposit_locked_without_user_signature_is_rejected() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        env.mock_auths(&[]);
+        vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #10)")]
+    fn deposit_locked_rejects_past_the_per_user_open_lock_cap() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000_000 * XLM);
+
+        for _ in 0..20 {
+            vault.deposit_locked(&user, &XLM, &0, &THIRTY_DAYS);
+        }
+        // The 21st simultaneously open lock must be rejected.
+        vault.deposit_locked(&user, &XLM, &0, &THIRTY_DAYS);
+    }
+
+    #[test]
+    fn unlock_position_moves_shares_to_flexible_after_maturity() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        advance_time(&env, THIRTY_DAYS + 1);
+
+        let unlocked_shares = vault.unlock_position(&user, &lock_id);
+        assert_eq!(unlocked_shares, 500 * XLM);
+
+        let view = vault.get_locked_positions(&user);
+        assert_eq!(view.positions.len(), 0);
+        assert_eq!(view.total_locked_shares, 0);
+
+        // Now free to withdraw as an ordinary flexible balance.
+        vault.withdraw(&user, &(500 * XLM), &0);
+        assert_eq!(vault.get_balance(&user), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #12)")]
+    fn unlock_position_before_maturity_is_rejected() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        vault.unlock_position(&user, &lock_id);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #14)")]
+    fn unlock_position_rejects_an_unknown_lock_id() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        vault.unlock_position(&user, &999);
+    }
+
+    #[test]
+    #[should_panic]
+    fn unlock_position_without_user_signature_is_rejected() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        advance_time(&env, THIRTY_DAYS + 1);
+
+        env.mock_auths(&[]);
+        vault.unlock_position(&user, &lock_id);
+    }
+
+    #[test]
+    fn break_lock_returns_value_minus_decayed_penalty() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        // Break immediately: elapsed ≈ 0, so the penalty should be the full
+        // configured rate (default 10%) of the position's asset value.
+        let returned = vault.break_lock(&user, &lock_id);
+        let expected_penalty = 500 * XLM * 1_000 / 10_000;
+        assert_eq!(returned, 500 * XLM - expected_penalty);
+
+        let view = vault.get_locked_positions(&user);
+        assert_eq!(view.positions.len(), 0);
+        assert_eq!(
+            token::Client::new(&env, &token.address).balance(&user),
+            500 * XLM + returned
+        );
+    }
+
+    #[test]
+    fn break_lock_near_maturity_charges_a_decayed_penalty() {
+        // Break with 1% of the lock's duration remaining: the linear decay
+        // (integer division on whole seconds) leaves a small but nonzero
+        // penalty here, unlike breaking with only 1 second left (out of 30
+        // days), which floors to exactly zero — both are correct floor-
+        // division outcomes, not a rounding bug.
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        advance_time(&env, THIRTY_DAYS - THIRTY_DAYS / 100);
+
+        let returned = vault.break_lock(&user, &lock_id);
+        assert!(
+            returned > 0 && returned < 500 * XLM,
+            "penalty must still be nonzero this close to maturity, but nearly all value should be returned: got {}",
+            returned
+        );
+        assert!(
+            returned >= 500 * XLM - (500 * XLM * 1_000 / 10_000),
+            "penalty must have decayed to well under the full day-one rate this close to maturity: got {}",
+            returned
+        );
+    }
+
+    #[test]
+    fn break_lock_one_second_before_maturity_rounds_the_penalty_to_zero() {
+        // A single remaining second out of a 30-day term underflows the
+        // linear-decay integer division to exactly zero bps — full asset
+        // value comes back, same as breaking exactly at maturity would.
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        advance_time(&env, THIRTY_DAYS - 1);
+
+        let returned = vault.break_lock(&user, &lock_id);
+        assert_eq!(returned, 500 * XLM);
+    }
+
+    #[test]
+    #[should_panic]
+    fn break_lock_without_user_signature_is_rejected() {
+        let (env, _admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        env.mock_auths(&[]);
+        vault.break_lock(&user, &lock_id);
+    }
+
+    #[test]
+    fn locked_positions_earn_a_disproportionate_share_of_yield() {
+        let (env, admin, token, vault, _treasury) = setup();
+        let locked_user = Address::generate(&env);
+        let flexible_user = Address::generate(&env);
+        mint(&token, &locked_user, 1_000 * XLM);
+        mint(&token, &flexible_user, 1_000 * XLM);
+
+        let lock_id = vault.deposit_locked(&locked_user, &(500 * XLM), &0, &NINETY_DAYS);
+        vault.deposit(&flexible_user, &(500 * XLM), &0);
+
+        vault.grant_role(&admin, &admin, &Role::Manager);
+        vault.report_yield(&admin, &(100 * XLM));
+        fully_vest(&env, &vault, &admin);
+
+        let view = vault.get_locked_positions(&locked_user);
+        let position = view.positions.get(0).unwrap();
+
+        // The 90-day tier boost is 1.25x (12_500 bps); the locked position
+        // must end up worth strictly more than a flat 50/50 split of the
+        // yield (550 XLM each) would give it, and the flexible depositor's
+        // balance must correspondingly be worth strictly less.
+        assert!(
+            position.shares > 500 * XLM,
+            "locked position must be minted extra boost shares"
+        );
+        let locked_value = vault.preview_withdraw(&position.shares);
+        let flexible_value = vault.preview_withdraw(&vault.get_shares(&flexible_user));
+        assert!(
+            locked_value > 550 * XLM,
+            "boosted lock must earn more than an even split of yield: got {}",
+            locked_value
+        );
+        assert!(
+            flexible_value < 550 * XLM,
+            "flexible depositor must earn less than an even split, having subsidized the boost: got {}",
+            flexible_value
+        );
+        // Conserves total value up to the tiny management fee accrued over
+        // fully_vest's ~24h time advance (negligible at this scale, but
+        // nonzero, so this is a tolerance check rather than exact equality).
+        let combined = locked_value + flexible_value;
+        let expected = 1000 * XLM + 100 * XLM;
+        assert!(
+            (expected - combined).abs() < XLM / 100,
+            "yield split must conserve total value (mod tiny fee accrual): got {}, expected ~{}",
+            combined,
+            expected
+        );
+
+        let _ = lock_id;
+    }
+
+    #[test]
+    fn locked_position_degenerates_to_unboosted_at_exactly_one_x() {
+        let (env, admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        let mut tiers = Vec::new(&env);
+        tiers.push_back(LockTier {
+            duration_secs: THIRTY_DAYS,
+            boost_bps: 10_000, // exactly 1x — no boost
+        });
+        vault.set_lock_tiers(&admin, &tiers);
+
+        vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        vault.grant_role(&admin, &admin, &Role::Manager);
+        vault.report_yield(&admin, &(100 * XLM));
+        fully_vest(&env, &vault, &admin);
+
+        let view = vault.get_locked_positions(&user);
+        let position = view.positions.get(0).unwrap();
+        assert_eq!(
+            position.shares,
+            500 * XLM,
+            "a 1x tier must mint zero extra boost shares"
+        );
+    }
+
+    #[test]
+    fn get_lock_tiers_defaults_to_the_configured_constants() {
+        let (_env, _admin, _token, vault, _treasury) = setup();
+        let tiers = vault.get_lock_tiers();
+        assert_eq!(tiers.len(), 4);
+        assert_eq!(tiers.get(0).unwrap().duration_secs, THIRTY_DAYS);
+        assert_eq!(tiers.get(0).unwrap().boost_bps, 11_000);
+    }
+
+    #[test]
+    fn set_lock_tiers_by_admin_replaces_the_table() {
+        let (env, admin, _token, vault, _treasury) = setup();
+        let mut tiers = Vec::new(&env);
+        tiers.push_back(LockTier {
+            duration_secs: 7 * DAY,
+            boost_bps: 10_500,
+        });
+        vault.set_lock_tiers(&admin, &tiers);
+
+        let stored = vault.get_lock_tiers();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored.get(0).unwrap().duration_secs, 7 * DAY);
+    }
+
+    #[test]
+    #[should_panic]
+    fn set_lock_tiers_by_non_admin_panics() {
+        let (env, _admin, _token, vault, _treasury) = setup();
+        let outsider = Address::generate(&env);
+        let mut tiers = Vec::new(&env);
+        tiers.push_back(LockTier {
+            duration_secs: 7 * DAY,
+            boost_bps: 10_500,
+        });
+        vault.set_lock_tiers(&outsider, &tiers);
+    }
+
+    #[test]
+    fn get_lock_break_penalty_bps_defaults_to_the_configured_constant() {
+        let (_env, _admin, _token, vault, _treasury) = setup();
+        assert_eq!(vault.get_lock_break_penalty_bps(), 1_000);
+    }
+
+    #[test]
+    fn set_lock_break_penalty_bps_by_admin_updates_it() {
+        let (_env, admin, _token, vault, _treasury) = setup();
+        vault.set_lock_break_penalty_bps(&admin, &2_000);
+        assert_eq!(vault.get_lock_break_penalty_bps(), 2_000);
+    }
+
+    #[test]
+    #[should_panic]
+    fn set_lock_break_penalty_bps_by_non_admin_panics() {
+        let (env, _admin, _token, vault, _treasury) = setup();
+        let outsider = Address::generate(&env);
+        vault.set_lock_break_penalty_bps(&outsider, &2_000);
+    }
+
+    #[test]
+    #[should_panic]
+    fn set_lock_break_penalty_bps_above_max_panics() {
+        let (_env, admin, _token, vault, _treasury) = setup();
+        vault.set_lock_break_penalty_bps(&admin, &3_001);
+    }
+
+    #[test]
+    fn emergency_withdraw_exits_a_locked_position_when_paused() {
+        // Issue #802's explicit acceptance criterion: emergency paths must
+        // ignore locks entirely. `emergency_withdraw` operates on the
+        // user's total (flexible + locked) share balance with no
+        // lock-awareness, so a paused vault must let a locked depositor
+        // out in full, same as a flexible one.
+        let (env, admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_000 * XLM);
+
+        vault.deposit_locked(&user, &(500 * XLM), &0, &THIRTY_DAYS);
+        vault.pause(&admin);
+
+        let returned = vault.emergency_withdraw(&user);
+        assert_eq!(returned, 500 * XLM);
+        assert_eq!(vault.get_balance(&user), 0);
+
+        // The lock bookkeeping is now orphaned (the position's shares no
+        // longer exist), but reading it back must stay safe rather than
+        // panic or underflow.
+        let view = vault.get_locked_positions(&user);
+        assert_eq!(view.total_locked_shares, 500 * XLM);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pause-mode matrix: which user operations survive each way a vault can stop
+// ---------------------------------------------------------------------------
+//
+// The launch plan is "pause deposits, keep withdrawals open". That only holds
+// if no withdraw path shares a guard with deposits. This module pins, for each
+// pause mode, exactly which of `deposit`, `withdraw`, `emergency_withdraw`,
+// `harvest` and `unlock_position` succeed.
+//
+// The table below is the source of truth for MATRIX and is mirrored in
+// docs/protocol-health.md ("Pause modes: what still works"). Change all three
+// together. ✓ = succeeds, ✗ = rejected.
+//
+// | Mode (how it is entered)                           | deposit | withdraw | emergency_withdraw | harvest | unlock_position |
+// | -------------------------------------------------- | ------- | -------- | ------------------ | ------- | --------------- |
+// | Normal (control)                                   | ✓       | ✓        | ✗                  | ✓       | ✓               |
+// | Deposit-only breaker (`guardian_halt_deposits`)    | ✗       | ✓        | ✗                  | ✓       | ✓               |
+// | Per-vault pause (`pause`)                          | ✗       | ✗        | ✓                  | ✗       | ✓               |
+// | Full-halt breaker (`guardian_trip_breaker`)        | ✗       | ✗        | ✓                  | ✗       | ✓               |
+//
+// `emergency_withdraw` is a paused-only exit by design, so it is rejected in
+// the two modes where the normal `withdraw` path is still open.
+mod pause_matrix {
+    extern crate std;
+
+    use super::*;
+    use proptest::prelude::*;
+
+    const THIRTY_DAYS: u64 = 30 * DAY;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Mode {
+        Normal,
+        DepositsHalted,
+        VaultPaused,
+        FullHalt,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Op {
+        Deposit,
+        Withdraw,
+        EmergencyWithdraw,
+        Harvest,
+        Unlock,
+    }
+
+    const OPS: [Op; 5] = [
+        Op::Deposit,
+        Op::Withdraw,
+        Op::EmergencyWithdraw,
+        Op::Harvest,
+        Op::Unlock,
+    ];
+
+    /// Expected outcome per mode, in `OPS` order.
+    const MATRIX: [(Mode, [bool; 5]); 4] = [
+        (Mode::Normal, [true, true, false, true, true]),
+        (Mode::DepositsHalted, [false, true, false, true, true]),
+        (Mode::VaultPaused, [false, false, true, false, true]),
+        (Mode::FullHalt, [false, false, true, false, true]),
+    ];
+
+    /// Builds a fresh vault where one user holds a flexible position, a matured
+    /// lock and harvestable yield, puts it into `mode`, and reports whether
+    /// `op` succeeds. Each (mode, op) pair gets its own environment so one
+    /// operation cannot change the state the next one sees.
+    fn attempt(mode: Mode, op: Op) -> bool {
+        let (env, admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 1_200 * XLM);
+
+        vault.deposit(&user, &(1_000 * XLM), &0);
+        let lock_id = vault.deposit_locked(&user, &(100 * XLM), &0, &THIRTY_DAYS);
+
+        // Harvestable yield, funded in the vault so the fee transfer can settle.
+        vault.grant_role(&admin, &admin, &Role::Manager);
+        mint(&token, &vault.address, 500 * XLM);
+        vault.report_yield(&admin, &(100 * XLM));
+        advance_time(&env, THIRTY_DAYS + 1);
+        fully_vest(&env, &vault, &admin);
+
+        match mode {
+            Mode::Normal => {}
+            Mode::DepositsHalted => vault.guardian_halt_deposits(&admin),
+            Mode::VaultPaused => vault.pause(&admin),
+            Mode::FullHalt => vault.guardian_trip_breaker(&admin),
+        }
+
+        match op {
+            Op::Deposit => matches!(vault.try_deposit(&user, &(10 * XLM), &0), Ok(Ok(_))),
+            Op::Withdraw => matches!(vault.try_withdraw(&user, &(10 * XLM), &0), Ok(Ok(_))),
+            Op::EmergencyWithdraw => matches!(vault.try_emergency_withdraw(&user), Ok(Ok(_))),
+            Op::Harvest => matches!(vault.try_harvest(&user), Ok(Ok(_))),
+            Op::Unlock => matches!(vault.try_unlock_position(&user, &lock_id), Ok(Ok(_))),
+        }
+    }
+
+    #[test]
+    fn pause_mode_matrix_matches_the_documented_table() {
+        let mut mismatches = std::vec::Vec::new();
+        for (mode, expected) in MATRIX {
+            for (op, want) in OPS.into_iter().zip(expected) {
+                let got = attempt(mode, op);
+                if got != want {
+                    mismatches.push(std::format!(
+                        "{mode:?} / {op:?}: expected {}, got {}",
+                        if want { "success" } else { "rejection" },
+                        if got { "success" } else { "rejection" },
+                    ));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "pause matrix drifted from docs/protocol-health.md:\n{}",
+            mismatches.join("\n")
+        );
+    }
+
+    #[test]
+    fn deposit_only_halt_does_not_pause_the_vault() {
+        // A withdraw path guarded by `require_active` would be locked by a
+        // pause but not by this halt; the halt must not flip the status that
+        // `require_active` reads, or the two guards would be indistinguishable.
+        let (env, admin, token, vault, _treasury) = setup();
+        let user = Address::generate(&env);
+        mint(&token, &user, 100 * XLM);
+        vault.deposit(&user, &(100 * XLM), &0);
+
+        vault.guardian_halt_deposits(&admin);
+
+        assert_eq!(
+            vault.get_breaker_status().severity,
+            Severity::DepositsHalted
+        );
+        assert!(!vault.is_paused());
+        assert_eq!(vault.get_status(), VaultStatus::Active);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        /// Withdrawals always work while only deposits are halted, for any
+        /// position size and any fraction withdrawn, and deposits stay refused
+        /// throughout.
+        #[test]
+        fn prop_withdrawals_stay_open_while_only_deposits_are_halted(
+            deposit_amount in 10 * XLM..1_000_000 * XLM,
+            withdraw_bps in 1_i128..=10_000,
+        ) {
+            let (env, admin, token, vault, _treasury) = setup();
+            let user = Address::generate(&env);
+            mint(&token, &user, deposit_amount + 10 * XLM);
+
+            let shares = vault.deposit(&user, &deposit_amount, &0);
+            vault.guardian_halt_deposits(&admin);
+
+            prop_assert!(
+                vault.try_deposit(&user, &(10 * XLM), &0).is_err(),
+                "deposits must be refused while halted"
+            );
+
+            let to_withdraw = (shares * withdraw_bps / 10_000).max(1);
+            prop_assert!(
+                matches!(vault.try_withdraw(&user, &to_withdraw, &0), Ok(Ok(_))),
+                "withdrawing {} of {} shares must succeed while only deposits are halted",
+                to_withdraw,
+                shares
+            );
+            prop_assert_eq!(vault.get_shares(&user), shares - to_withdraw);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deposit cost vs. holder count (#1470)
+// ---------------------------------------------------------------------------
+
+/// Re-creates `addr` (bound to `from`) inside `to`.
+/// CPU and memory of `vault.deposit` for a fresh depositor after
+/// `depositors` other accounts have deposited.
+///
+/// The deposit is measured in a new `Env` restored from a ledger snapshot,
+/// so storage is loaded on demand as on the network instead of the test
+/// host carrying every entry written during setup.
+fn vault_deposit_cost_with_depositors(depositors: u32) -> (u64, u64) {
+    let setup_env = Env::default();
+    setup_env.mock_all_auths();
+    setup_env.budget().reset_unlimited();
+
+    let sac_contract = setup_env.register_stellar_asset_contract_v2(Address::generate(&setup_env));
+    let token_id = sac_contract.address();
+    let sac = token::StellarAssetClient::new(&setup_env, &token_id);
+    let admin = Address::generate(&setup_env);
+    let treasury = setup_env.register_contract(None, MockTreasury);
+    let vault_id = setup_env.register_contract(None, VaultContract);
+    let vault_token_id = setup_env.register_contract(None, VaultTokenContract);
+    let vault = VaultContractClient::new(&setup_env, &vault_id);
+    vault.initialize(&admin, &token_id, &vault_token_id, &treasury);
+    VaultTokenContractClient::new(&setup_env, &vault_token_id).initialize(
+        &vault_id,
+        &String::from_str(&setup_env, "Nester USDC Vault"),
+        &String::from_str(&setup_env, "nUSDC"),
+        &7u32,
+    );
+
+    for _ in 0..depositors {
+        let user = Address::generate(&setup_env);
+        sac.mint(&user, &(10 * XLM));
+        vault.deposit(&user, &(10 * XLM), &0);
+    }
+    let user = Address::generate(&setup_env);
+    sac.mint(&user, &(10 * XLM));
+
+    // Drop auth nonces recorded during setup: the restored Env replays the
+    // same nonce sequence and would hit "nonce already exists".
+    let mut snapshot = setup_env.to_snapshot();
+    snapshot.ledger.ledger_entries.retain(|(key, _)| {
+        !matches!(
+            key.as_ref(),
+            LedgerKey::ContractData(d) if matches!(d.key, ScVal::LedgerKeyNonce(_))
+        )
+    });
+
+    let env = Env::from_snapshot(snapshot);
+    env.mock_all_auths();
+    let vault_id = nester_test_utils::env::carry_address(&setup_env, &env, &vault_id);
+    let vault_token_id = nester_test_utils::env::carry_address(&setup_env, &env, &vault_token_id);
+    let treasury = nester_test_utils::env::carry_address(&setup_env, &env, &treasury);
+    let user = nester_test_utils::env::carry_address(&setup_env, &env, &user);
+    env.register_contract(Some(&vault_id), VaultContract);
+    env.register_contract(Some(&vault_token_id), VaultTokenContract);
+    env.register_contract(Some(&treasury), MockTreasury);
+    let vault = VaultContractClient::new(&env, &vault_id);
+    let shares = VaultTokenContractClient::new(&env, &vault_token_id);
+    assert_eq!(shares.total_supply(), 10 * XLM * i128::from(depositors));
+    assert_eq!(shares.balance(&user), 0);
+
+    env.budget().reset_default();
+    vault.deposit(&user, &(10 * XLM), &0);
+    (
+        env.budget().cpu_instruction_cost(),
+        env.budget().memory_bytes_cost(),
+    )
+}
+
+#[test]
+fn vault_deposit_cost_does_not_grow_with_holder_count() {
+    let (cpu_1, mem_1) = vault_deposit_cost_with_depositors(1);
+    let (cpu_1000, mem_1000) = vault_deposit_cost_with_depositors(1_000);
+    std::println!("vault_deposit_cost holders=1 cpu={cpu_1} mem={mem_1}");
+    std::println!("vault_deposit_cost holders=1000 cpu={cpu_1000} mem={mem_1000}");
+    assert!(
+        cpu_1000 * 100 <= cpu_1 * 105,
+        "cpu with 1000 holders ({cpu_1000}) is more than 5% above 1 holder ({cpu_1})"
+    );
+    assert!(
+        mem_1000 * 100 <= mem_1 * 105,
+        "mem with 1000 holders ({mem_1000}) is more than 5% above 1 holder ({mem_1})"
     );
 }

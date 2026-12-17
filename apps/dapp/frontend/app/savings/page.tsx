@@ -1,60 +1,9 @@
-"use client";
+import type { Metadata } from "next";
+import SavingsPage from "./client-page";
 
-import { useRef, useState, useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-    Unlock,
-    Sliders,
-    RefreshCcw,
-    BarChart2,
-    TrendingUp,
-    Shield,
-    Zap,
-    ChevronDown,
-    ArrowUpRight,
-    Info,
-    Clock,
-    X,
-    Activity,
-    Sparkles,
-} from "lucide-react";
-import { AppShell } from "@/components/app-shell";
-import { useWallet } from "@/components/wallet-provider";
-import { usePortfolio } from "@/components/portfolio-provider";
-import { cn } from "@/lib/utils";
-import { PositionCards } from "@/components/position-cards";
-import {
-    buildDepositTransaction,
-    signTransaction,
-    submitTransaction,
-    UserRejectedError,
-    TransactionFailedError,
-    TransactionTimeoutError,
-    truncateTxHash,
-} from "@/lib/stellar/transaction";
-import SavingsChart from "@/components/analytics/SavingsChart";
-import { type APYHistoryPeriod } from "@/lib/api/vaults";
-import { useSavingsChartData } from "@/hooks/useSavingsChartData";
-import { useSavingsGoals } from "@/hooks/useSavingsGoals";
-import { useYieldOpportunities } from "@/hooks/useYieldOpportunities";
-import { intelligenceApi, type SavingsPlanResponse } from "@/lib/api/intelligence";
-import {
-  SAVINGS_VAULT_DEFINITIONS,
-  type SavingsVault,
-  type SavingsVaultType,
-} from "@/lib/savings/vault-definitions";
-import { buildSavingsVaults } from "@/lib/savings/apply-live-apy";
-import { SavingsGoalsSection } from "@/components/savings/SavingsGoalsSection";
-import { CreateGoalModal } from "@/components/savings/CreateGoalModal";
-import { useLocale, useTranslations } from "@/context/locale-context";
-
-// ── Types ─────────────────────────────────────────────────────────────────────
-
-const TYPE_ICONS: Record<SavingsVaultType, React.ElementType> = {
-    flexible: Unlock,
-    "auto-compound": RefreshCcw,
-    "stablecoin-yield": BarChart2,
-    custom: Sliders,
+export const metadata: Metadata = {
+    title: "Savings",
+    description: "Your Nester savings goals.",
 };
 
 // ── Create Plan Modal ─────────────────────────────────────────────────────────

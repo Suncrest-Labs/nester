@@ -1,12 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AlertCircle,
   CheckCircle2,
-  Clock3,
   ExternalLink,
   Loader2,
   ShieldCheck,
@@ -17,14 +16,27 @@ import { usePortfolio } from "@/components/portfolio-provider";
 import { useWallet } from "@/components/wallet-provider";
 import { cn } from "@/lib/utils";
 import { useOfflineStatus } from "@/hooks/useOfflineStatus";
+import { useDepositPreview } from "@/hooks/useDepositPreview";
+import { useSlippage } from "@/hooks/useSlippage";
+import { SlippageControl } from "@/components/slippage-control";
+import { applySlippage } from "@/lib/slippage";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useDepositPreflight } from "@/hooks/useDepositPreflight";
+import { addUsdcTrustline, preflightMessage } from "@/lib/stellar/preflight";
+import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
+import { TransactionProgress } from "@/components/vault/transaction-progress";
 import type { Vault as VaultDefinition, MarketStrategy } from "@/lib/types/vault";
+import { vaultsApi } from "@/lib/api/vaults";
 import {
   executeVaultDeposit,
+  assertWalletOnDappNetwork,
+  resolveDepositMinSharesOut,
   UserRejectedError,
   TransactionFailedError,
   TransactionTimeoutError,
   truncateTxHash,
   type TransactionReceipt,
+  type TxProgress,
 } from "@/lib/stellar/transaction";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -34,6 +46,7 @@ type ActionState =
   | "building"
   | "signing"
   | "submitting"
+  | "pending"
   | "success"
   | "error";
 
@@ -62,6 +75,13 @@ function humanizeError(err: unknown): string {
   return "An unexpected error occurred. Please try again.";
 }
 
+function formatSharePrice(price: number) {
+  return price.toLocaleString("en-US", {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 7,
+  });
+}
+
 // ── ModalShell ────────────────────────────────────────────────────────────────
 
 function ModalShell({
@@ -77,6 +97,15 @@ function ModalShell({
   subtitle: string;
   children: React.ReactNode;
 }) {
+  const titleId = 'deposit-modal-title';
+  const subtitleId = 'deposit-modal-subtitle';
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Escape must cancel without submitting, and focus must return to the
+  // trigger on close (nester#1128). Both live in the hook so the deposit and
+  // withdraw shells cannot drift apart.
+  useFocusTrap(dialogRef, open, { onEscape: onClose });
+
   return (
     <AnimatePresence>
       {open && (
@@ -88,6 +117,12 @@ function ModalShell({
         >
           <div className="flex min-h-full items-center justify-center">
             <motion.div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              aria-describedby={subtitleId}
+              tabIndex={-1}
               initial={{ opacity: 0, y: 24, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -99,15 +134,17 @@ function ModalShell({
                   <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
                     Vault Action
                   </p>
-                  <h2 className="mt-2 font-heading text-2xl font-light text-foreground">
+                  <h2 id={titleId} className="mt-2 font-heading text-2xl font-light text-foreground">
                     {title}
                   </h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p id={subtitleId} className="mt-1 text-sm text-muted-foreground">
                     {subtitle}
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={onClose}
+                  aria-label="Close dialog"
                   className="rounded-full border border-border bg-white dark:bg-[#100F0F] p-2 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <X className="h-4 w-4" />
@@ -121,20 +158,6 @@ function ModalShell({
     </AnimatePresence>
   );
 }
-
-// ── Transaction steps ─────────────────────────────────────────────────────────
-
-const TX_STEPS: { label: string; activeStates: ActionState[] }[] = [
-  {
-    label: "Build contract call",
-    activeStates: ["building", "signing", "submitting", "success"],
-  },
-  {
-    label: "Sign with wallet",
-    activeStates: ["signing", "submitting", "success"],
-  },
-  { label: "Submit and confirm", activeStates: ["success"] },
-];
 
 // ── DepositModal ──────────────────────────────────────────────────────────────
 
@@ -174,17 +197,19 @@ function getVaultMeta(vault: VaultDefinition) {
  */
 export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   const { address } = useWallet();
-  const { getAvailableBalance, recordDeposit, refreshBalances } = usePortfolio();
+  const { getAvailableBalance, recordPendingDeposit, confirmPendingDeposit, failPendingDeposit, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
 
   const [amountInput, setAmountInput] = useState("");
   const [state, setState] = useState<ActionState>("input");
   const [errorMsg, setErrorMsg] = useState("");
   const [receipt, setReceipt] = useState<TransactionReceipt | null>(null);
+  const [progress, setProgress] = useState<TxProgress | null>(null);
   const [userAssetOverride, setUserAssetOverride] = useState<"USDC" | "XLM" | null>(null);
   const [selectedStrategy, setSelectedStrategy] = useState<MarketStrategy | null>(
     vault?.strategies?.[0] ?? null
   );
+  const submittingRef = useRef(false);
 
   const supportedAssets = (vault?.supportedAssets ?? ["USDC"]) as ("USDC" | "XLM")[];
   const strategies = vault?.strategies ?? [];
@@ -219,8 +244,54 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     return null;
   }, [amount, balance, selectedAsset]);
 
+  const { result: preflight, refresh: refreshPreflight, horizonUrl, networkPassphrase } =
+    useDepositPreflight({ address, asset: selectedAsset, amount, enabled: open && !!vault });
+  const [addingTrustline, setAddingTrustline] = useState(false);
+  const [trustlineError, setTrustlineError] = useState("");
+  const preflightBlocked = !!preflight && preflight.status !== "ready";
+  const preflightCopy = preflight ? preflightMessage(preflight) : null;
+
+  const handleAddTrustline = async () => {
+    if (!address) return;
+    setAddingTrustline(true);
+    setTrustlineError("");
+    try {
+      await addUsdcTrustline({ horizonUrl, networkPassphrase, address });
+      refreshPreflight();
+    } catch (err) {
+      setTrustlineError(humanizeError(err));
+    } finally {
+      setAddingTrustline(false);
+    }
+  };
+
   const canSubmit =
-    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline;
+    !!vault && !!address && amount > 0 && !validationError && state === "input" && !isOffline && !preflightBlocked;
+
+  const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
+  const previewParams = useMemo(() => {
+    if (!vault || !address || amount <= 0 || !/^C[A-Z0-9]{55}$/.test(vault.contractAddress ?? "")) {
+      return null;
+    }
+    return {
+      walletAddress: address,
+      contractId: vault.contractAddress as string,
+      amount: amountInput.trim(),
+    };
+  }, [vault, address, amount, amountInput]);
+  const { preview: depositPreview } = useDepositPreview(
+    previewParams,
+    open && state === "input" && !validationError
+  );
+  const hasSharePreview =
+    !!depositPreview?.available && depositPreview.sharesExpected > BigInt(0);
+  // Same preview_deposit simulation the contract uses to mint, so this matches
+  // the on-chain shares up to rounding (#1755).
+  const sharesExpected = hasSharePreview ? Number(depositPreview!.sharesExpected) / 1e7 : null;
+  const sharePrice = sharesExpected && amount > 0 ? amount / sharesExpected : null;
+  const minSharesReceived = hasSharePreview
+    ? Number(applySlippage(depositPreview!.sharesExpected, slippageBps)) / 1e7
+    : null;
 
   const effectiveApy = selectedStrategy ? selectedStrategy.apy / 100 : (meta ? meta.apy : 0);
   const estimatedYield = amount * effectiveApy;
@@ -230,61 +301,121 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     setState("input");
     setErrorMsg("");
     setReceipt(null);
+    setProgress(null);
     onClose();
   };
 
   const handleDeposit = async () => {
-    if (!vault || !address || !canSubmit) return;
+    if (!vault || !address || !canSubmit || submittingRef.current) return;
 
     setErrorMsg("");
 
+    // Validate before claiming the submit flag. Setting it first and then
+    // returning here latches it for the lifetime of the modal, so every
+    // later deposit attempt is silently dropped by the guard above.
     if (!vault.contractAddress || !/^C[A-Z0-9]{55}$/.test(vault.contractAddress)) {
       setErrorMsg("This vault is not yet deployed on testnet. Check back soon.");
       return;
     }
 
-    try {
-      setState("building");
-      const txReceipt = await executeVaultDeposit({
-        walletAddress: address,
-        vaultId: vault.id,
-        contractId: vault.contractAddress,
-        asset: selectedAsset,
-        amount,
-      });
+    submittingRef.current = true;
 
-      // Record in portfolio state
-      recordDeposit({
-        vault: {
-          id: vault.id,
-          name: vault.name,
-          asset: selectedAsset,
-          apy: meta?.apy || 0,
-          lockDays: meta?.lockDays || 0,
-          earlyWithdrawalPenaltyPct: 0.1,
-        },
-        amount,
-        txHash: txReceipt.txHash,
-        isOnChain: true,
+    // Record the pending row and enter the pending state BEFORE awaiting.
+    // Setting them after the await batches them with setState("success") in a
+    // single render, so the "waiting for confirmation" state never paints —
+    // which is the whole point of this change.
+    const pendingTxId = recordPendingDeposit({
+      vault: {
+        id: vault.id,
+        name: vault.name,
+        asset: selectedAsset,
+        apy: meta?.apy || 0,
+        lockDays: meta?.lockDays || 0,
+        earlyWithdrawalPenaltyPct: 0.1,
+      },
+      amount,
+      isOnChain: true,
+    });
+
+    try {
+      setState("pending");
+      setProgress({ stage: "simulate" });
+      const quoteParams = {
+        walletAddress: address,
+        contractId: vault.contractAddress,
+        amount: amountInput.trim(),
+      };
+      // A wrong-network wallet is knowable locally; surface it before the
+      // quote's RPC round trip, which would otherwise mask it on failure.
+      await assertWalletOnDappNetwork();
+      const { minSharesOut } = await resolveDepositMinSharesOut(
+        quoteParams,
+        slippageBps,
+        depositPreview?.available
+          ? { value: depositPreview.sharesExpected, fetchedAt: depositPreview.fetchedAt }
+          : null
+      );
+      const txReceipt = await executeVaultDeposit({
+        ...quoteParams,
+        vaultId: vault.id,
+        asset: selectedAsset,
+        minSharesOut,
+        onProgress: setProgress,
       });
 
       setReceipt(txReceipt);
+
+      // Confirmation creates the position and deducts the balance. Until the
+      // chain confirms, the user holds no shares and their balance is intact.
+      confirmPendingDeposit(pendingTxId, txReceipt.txHash);
+
+      // Register the signed transaction with the API so the position outlives
+      // this browser. The local record above is a cache; the server derives
+      // the authoritative position from rows like this one, and its poller
+      // confirms the hash against Horizon before crediting anything.
+      //
+      // Deliberately not fatal: the deposit is already on-chain by this point,
+      // so failing the UI here would tell the user their money did not move
+      // when it did. The reconciler picks the transaction up from the chain
+      // regardless; this call only makes it visible sooner.
+      try {
+        await vaultsApi.registerTransaction({
+          vault_id: vault.id,
+          type: "deposit",
+          amount: String(amount),
+          currency: selectedAsset,
+          tx_hash: txReceipt.txHash,
+        });
+      } catch (registerErr) {
+        console.error("deposit registered on-chain but not with the API", registerErr);
+      }
+
       setState("success");
-      // Re-fetch true on-chain balance so UI reflects what actually happened
       refreshBalances();
     } catch (err) {
+      // Without this the pending row is orphaned and persists to
+      // localStorage as "Pending" forever.
+      failPendingDeposit(pendingTxId);
       setErrorMsg(humanizeError(err));
       setState("error");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
   return (
     <ModalShell
       open={open && !!vault}
-      onClose={state === "signing" || state === "submitting" ? () => {} : reset}
+      onClose={state === "signing" || state === "submitting" || state === "pending" ? () => {} : reset}
       title={`Deposit into ${vault?.name ?? "Vault"}`}
       subtitle={`Build and sign a Soroban transaction to deposit ${selectedAsset} into this vault.`}
     >
+      <TransactionAnnouncer
+        phase={state}
+        errorMessage={errorMsg}
+        amountLabel={amount > 0 ? `${formatCurrency(amount)} ${selectedAsset}` : undefined}
+        action="Deposit"
+      />
       {vault && (
         <>
         <div className="grid gap-0 lg:grid-cols-[1.05fr_0.95fr]">
@@ -422,6 +553,12 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                 )}
               </div>
 
+              <SlippageControl
+                bps={slippageBps}
+                onChange={setSlippageBps}
+                disabled={state !== "input" && state !== "error"}
+              />
+
               {/* Preview */}
               <div className="mt-5 space-y-3 rounded-2xl border border-border bg-secondary/30 p-4">
                 {[
@@ -435,7 +572,11 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   },
                   {
                     label: "nVault shares to receive",
-                    value: formatCurrency(amount),
+                    value: sharesExpected !== null ? formatCurrency(sharesExpected) : "—",
+                  },
+                  {
+                    label: "Minimum received",
+                    value: minSharesReceived !== null ? `${formatCurrency(minSharesReceived)} nVault shares` : "—",
                   },
                   {
                     label: "Lock period",
@@ -456,6 +597,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   </div>
                 ))}
               </div>
+
+              {amount > 0 && !validationError && (
+                <p data-testid="deposit-share-preview" className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                  {sharesExpected !== null && sharePrice !== null
+                    ? `You receive ≈${formatCurrency(sharesExpected)} nVault shares at ${formatSharePrice(sharePrice)} ${selectedAsset}/share. No deposit fee; a ${meta?.performanceFeePct ?? 0}% performance fee on yield and any early-exit penalty apply at withdrawal.`
+                    : "Fetching the current share price…"}
+                </p>
+              )}
             </div>
           </div>
 
@@ -465,41 +614,11 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
                 Transaction Flow
               </p>
-              <div className="mt-4 space-y-3">
-                {TX_STEPS.map(({ label, activeStates }) => {
-                  const done = activeStates.includes(state);
-                  const active =
-                    (label === "Build contract call" && state === "building") ||
-                    (label === "Sign with wallet" && state === "signing") ||
-                    (label === "Submit and confirm" && state === "submitting");
-                  return (
-                    <div
-                      key={label}
-                      className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3"
-                    >
-                      <div
-                        className={cn(
-                          "flex h-8 w-8 items-center justify-center rounded-full border",
-                          done && !active
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-600"
-                            : active
-                              ? "border-blue-200 bg-blue-50 text-blue-600"
-                              : "border-border bg-secondary/40 text-muted-foreground",
-                        )}
-                      >
-                        {active ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : done ? (
-                          <CheckCircle2 className="h-4 w-4" />
-                        ) : (
-                          <Clock3 className="h-4 w-4" />
-                        )}
-                      </div>
-                      <span className="text-sm text-foreground/80">{label}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <TransactionProgress
+                className="mt-4"
+                progress={state === "input" ? null : progress}
+                failed={state === "error"}
+              />
               {state === "input" && (
                 <div className="mt-5 rounded-2xl border border-border bg-secondary/20 p-4">
                   <div className="flex items-start gap-3">
@@ -518,6 +637,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
         {/* ── Bottom: status + actions (always visible) ── */}
 
         <div className="border-t border-border px-6 pb-6 pt-5">
+          {state !== "input" && progress && (
+            <TransactionProgress
+              className="mb-4 lg:hidden"
+              progress={state === "input" ? null : progress}
+              failed={state === "error"}
+            />
+          )}
+
           {state === "success" && receipt && (
             <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
               <div className="flex items-center gap-2 text-emerald-700">
@@ -552,6 +679,33 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
             </div>
           )}
 
+          {state === "input" && preflightBlocked && preflightCopy && (
+            <div
+              role="alert"
+              data-testid="preflight-banner"
+              data-status={preflight?.status}
+              className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4"
+            >
+              <div className="flex items-start gap-2 text-sm text-amber-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{preflightCopy}</span>
+              </div>
+              {preflight?.status === "no_trustline" && (
+                <button
+                  type="button"
+                  onClick={handleAddTrustline}
+                  disabled={addingTrustline}
+                  className="mt-3 rounded-full bg-[#0a0a0a] px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  {addingTrustline ? "Adding trustline…" : "Add USDC trustline"}
+                </button>
+              )}
+              {trustlineError && (
+                <p className="mt-2 text-xs text-destructive">{trustlineError}</p>
+              )}
+            </div>
+          )}
+
           {isOffline && state === "input" && (
             <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <div className="flex items-start gap-2 text-sm text-amber-700">
@@ -564,7 +718,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
           <div className="flex gap-3">
             <button
               onClick={reset}
-              disabled={state === "signing" || state === "submitting"}
+              disabled={state === "signing" || state === "submitting" || state === "pending"}
               className="flex-1 rounded-full border border-border bg-white dark:bg-[#100F0F] px-5 py-3 text-sm font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15 disabled:opacity-40"
             >
               {state === "success" ? "Close" : "Cancel"}
@@ -574,13 +728,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               <button
                 onClick={
                   state === "error"
-                    ? () => { setState("input"); setErrorMsg(""); }
+                    ? () => { setState("input"); setErrorMsg(""); setProgress(null); }
                     : handleDeposit
                 }
                 disabled={
                   state === "building" ||
                   state === "signing" ||
                   state === "submitting" ||
+                  state === "pending" ||
                   (state === "input" && !canSubmit)
                 }
                 className="flex-1 rounded-full bg-[#0a0a0a] px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
@@ -601,6 +756,12 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   <span className="inline-flex items-center justify-center gap-2">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Submitting
+                  </span>
+                )}
+                {state === "pending" && (
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Waiting for confirmation
                   </span>
                 )}
                 {state === "error" && "Try Again"}

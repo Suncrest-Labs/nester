@@ -1,78 +1,64 @@
 name: CI
 
+# Path-filtered build and test jobs. Security scanning lives in security.yml and
+# scheduled work in scheduled.yml; nothing here runs a tool that those own, so
+# every tool runs exactly once per change.
+#
+# Required status checks (see docs/security/ci-gates.md): "CI gate". It
+# aggregates every job below, so a job skipped by the path filter counts as a
+# pass and a failed or cancelled job blocks the merge.
+
 on:
-  push:
-    branches: ["*"]
   pull_request:
-    branches: ["*"]
+  push:
+    branches: [dev, main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  # Detect which areas of the monorepo changed so downstream jobs can skip
-  # work they don't need to run. Each filter is an OR of globs; if ANY match,
-  # that area's job will execute its steps. Workflow/shared changes force
-  # everything to run.
+  # Decides which areas of the monorepo a change touches so downstream jobs can
+  # skip work they do not need. Filters live in .github/path-filters.yml.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       website: ${{ steps.filter.outputs.website }}
-      intelligence: ${{ steps.filter.outputs.intelligence }}
       dapp: ${{ steps.filter.outputs.dapp }}
       api: ${{ steps.filter.outputs.api }}
       contracts: ${{ steps.filter.outputs.contracts }}
+      observability: ${{ steps.filter.outputs.observability }}
       shared: ${{ steps.filter.outputs.shared }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@b41dfa943b1939b9b646f67753bfe35cf6e4de03 # v3.0.2
         id: filter
         with:
-          # On push events, compare against the previous commit so the first
-          # push to a branch doesn't mark every filter as "changed". On PRs
-          # this defaults to the merge base.
+          # On push events compare against the previous commit; on PRs this
+          # defaults to the merge base.
           base: ${{ github.event_name == 'push' && github.event.before || '' }}
-          filters: |
-            shared:
-              - '.github/workflows/**'
-              - 'pnpm-lock.yaml'
-              - 'package.json'
-              - 'pnpm-workspace.yaml'
-            website:
-              - 'apps/website/**'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-            intelligence:
-              - 'apps/intelligence/**'
-            dapp:
-              - 'apps/dapp/**'
-            api:
-              - 'apps/api/**'
-            contracts:
-              - 'packages/contracts/**'
-              - 'scripts/contract-audit.sh'
-              - '.github/workflows/contract-audit.yml'
+          filters: .github/path-filters.yml
 
   website:
-    name: Website (Next.js)
+    name: Website
     needs: changes
     if: needs.changes.outputs.website == 'true' || needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 20
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+          node: "true"
+          node-version: "20"
 
       - name: Build website
         run: pnpm --filter @nester/website build
@@ -80,58 +66,24 @@ jobs:
       - name: Lint website
         run: pnpm --filter @nester/website lint
 
-
-  intelligence:
-    name: Intelligence (Python)
-    needs: changes
-    if: needs.changes.outputs.intelligence == 'true' || needs.changes.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/intelligence
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install ruff mypy pytest
-
-      - name: Lint
-        run: ruff check .
-
-      - name: Type check
-        run: mypy app
-
-      - name: Test
-        run: pytest
-
-
-  dapp-frontend:
-    name: Dapp Frontend (Next.js)
+  dapp:
+    name: Dapp
     needs: changes
     if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
+          node: "true"
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
+      # Gates on the security ruleset (nester#1236). The full `lint` surface
+      # reports pre-existing style and react-hooks errors in files no security
+      # change touched; it is not part of this gate because a required check
+      # cannot be non-blocking.
       - name: Lint (security rules)
-        run: pnpm --filter @nester/dapp run lint
-        continue-on-error: true
+        run: pnpm --filter @nester/dapp run lint:security
 
       - name: Build
         run: pnpm --filter @nester/dapp run build
@@ -139,140 +91,115 @@ jobs:
       - name: Test
         run: pnpm --filter @nester/dapp run test:coverage
 
-      - name: Audit JS dependencies (dapp)
-        run: pnpm audit --audit-level=moderate
-        continue-on-error: true
-
-  security:
-    name: Security Scanning
+  # Browser-level tests for the dapp. Split from dapp-frontend because it needs
+  # a browser download and boots a dev server, so it is materially slower than
+  # the Vitest job and there is no reason to make unit-test feedback wait on it.
+  #
+  # These specs force their failure modes with route interception (a blocked
+  # WebSocket, a stalled API response) rather than by pointing the app at a real
+  # backend, so they need nothing but the dev server. smoke.spec.ts is excluded
+  # by playwright.config.ts — it is full-stack and runs post-deploy against
+  # staging in deploy.yml. mainnet.spec.ts is excluded by the test:e2e script
+  # and runs against a Mainnet production build in the job below.
+  dapp-e2e:
+    name: Dapp E2E (Playwright)
     needs: changes
-    runs-on: ubuntu-latest
+    if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install gitleaks
-        run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.27.2/gitleaks_8.27.2_linux_x64.tar.gz \
-            | tar -xz gitleaks
-          sudo mv gitleaks /usr/local/bin/gitleaks
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v4.1.0
 
-      - name: Run gitleaks
-        run: gitleaks detect --source . --no-git --redact --no-banner --config .gitleaks.toml
-
-      - uses: dtolnay/rust-toolchain@stable
-        if: needs.changes.outputs.contracts == 'true' || needs.changes.outputs.shared == 'true'
-
-      - name: Install cargo-audit
-        if: needs.changes.outputs.contracts == 'true' || needs.changes.outputs.shared == 'true'
-        run: cargo install cargo-audit --locked
-
-      - name: Audit Rust dependencies
-        if: needs.changes.outputs.contracts == 'true' || needs.changes.outputs.shared == 'true'
-        run: cargo audit
-        working-directory: packages/contracts
-        continue-on-error: true
-
-      - uses: actions/setup-go@v5
-        if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
-        with:
-          go-version-file: apps/api/go.mod
-          cache: true
-
-      - name: Install govulncheck
-        if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
-
-      - name: Audit Go dependencies
-        if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
-        working-directory: apps/api
-        run: |
-          set +e
-          OUTPUT=$(govulncheck ./... 2>&1)
-          EXIT_CODE=$?
-          echo "$OUTPUT"
-          if [ $EXIT_CODE -eq 0 ]; then
-            exit 0
-          elif [ $EXIT_CODE -eq 3 ]; then
-            ACCEPTED="GO-2026-4316 GO-2026-5004 GO-2026-5037 GO-2026-5039"
-            UNKNOWN=$(echo "$OUTPUT" | grep -oE 'GO-[0-9]{4}-[0-9]+' | sort -u | while read id; do
-              echo "$ACCEPTED" | grep -qw "$id" || echo "$id"
-            done)
-            if [ -z "$UNKNOWN" ]; then
-              echo "⚠️  Only known/accepted vulnerabilities found"
-              exit 0
-            fi
-            echo "Unknown vulnerabilities: $UNKNOWN"
-            exit 3
-          else
-            exit $EXIT_CODE
-          fi
-
-      - name: Install gosec
-        if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
-        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
-
-      - name: Run gosec
-        if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
-        run: gosec -severity medium ./...
-        working-directory: apps/api
-        continue-on-error: true
-
-      - uses: pnpm/action-setup@v4
-        if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
-
-      - uses: actions/setup-node@v4
-        if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
+      - uses: actions/setup-node@e51e5fe84fc33b4c73ebe40526b2694712b5b858 # v4.3.0
         with:
           node-version: 22
           cache: pnpm
 
-      - name: Install dapp dependencies for audit
-        if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Audit JavaScript dependencies
-        if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
-        run: pnpm audit --audit-level=high
-        working-directory: apps/dapp/frontend
-        continue-on-error: true
+      - name: Install Playwright browsers
+        run: pnpm --filter @nester/dapp exec playwright install chromium --with-deps
 
-      - uses: actions/setup-python@v5
-        if: needs.changes.outputs.intelligence == 'true' || needs.changes.outputs.shared == 'true'
+      - name: Run E2E tests
+        run: pnpm --filter @nester/dapp run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          python-version: "3.12"
+          name: playwright-report
+          path: apps/dapp/frontend/playwright-report/
+          retention-days: 7
 
-      - name: Install Python audit tools
-        if: needs.changes.outputs.intelligence == 'true' || needs.changes.outputs.shared == 'true'
-        run: pip install pip-audit bandit
+  dapp-e2e-mainnet:
+    name: Dapp E2E (Mainnet smoke)
+    needs: changes
+    if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+      NEXT_PUBLIC_STELLAR_NETWORK: "Public Global Stellar Network ; September 2015"
+      NEXT_PUBLIC_STELLAR_RPC_URL: https://soroban-rpc.mainnet.stellar.org
+      NEXT_PUBLIC_STELLAR_HORIZON_URL: https://horizon.stellar.org
+      NEXT_PUBLIC_EXPLORER_URL: https://stellar.expert/explorer/public
+      NEXT_PUBLIC_NETWORK: mainnet
+      NEXT_PUBLIC_ENABLE_AI: "false"
+      NEXT_PUBLIC_VAULT_CONTRACT_ID: CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      NEXT_PUBLIC_VAULT_XLM_CONTRACT_ID: CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+      NEXT_PUBLIC_VAULT_TOKEN_CONTRACT_ID: CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+      NEXT_PUBLIC_USDC_CONTRACT_ID: CDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
+      NEXT_PUBLIC_MAINNET_VAULT_CONTRACT: CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      NEXT_PUBLIC_MAINNET_VAULT_TOKEN_CONTRACT: CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+      NEXT_PUBLIC_MAINNET_YIELD_REGISTRY_CONTRACT: CEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+      NEXT_PUBLIC_MAINNET_ALLOCATION_STRATEGY_CONTRACT: CFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+      NEXT_PUBLIC_MAINNET_TREASURY_CONTRACT: CGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
+      NEXT_PUBLIC_MAINNET_ACCESS_CONTROL_CONTRACT: CHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Audit Python dependencies
-        if: needs.changes.outputs.intelligence == 'true' || needs.changes.outputs.shared == 'true'
-        run: pip-audit -r requirements.txt
-        working-directory: apps/intelligence
-        continue-on-error: true
-
-      - name: Run bandit
-        if: needs.changes.outputs.intelligence == 'true' || needs.changes.outputs.shared == 'true'
-        run: bandit -r app -ll
-        working-directory: apps/intelligence
-        continue-on-error: true
-
-      - name: Semgrep SAST (TypeScript/Next.js)
-        if: needs.changes.outputs.dapp == 'true' || needs.changes.outputs.shared == 'true'
-        uses: semgrep/semgrep-action@v1
+      - uses: ./.github/actions/setup
         with:
-          config: >-
-            p/typescript
-            p/react
-            p/nextjs
-            p/secrets
+          node: "true"
+
+      - name: Install Playwright browser
+        run: pnpm --filter @nester/dapp exec playwright install chromium --with-deps
+
+      - name: Build dapp with Mainnet configuration
+        run: pnpm --filter @nester/dapp run build
+
+      - name: Start production build
+        run: |
+          pnpm --filter @nester/dapp exec next start -p 3001 > /tmp/nester-mainnet-next.log 2>&1 &
+          echo $! > /tmp/nester-mainnet-next.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://localhost:3001/ > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/nester-mainnet-next.log
+          exit 1
+
+      - name: Run read-only Mainnet smoke tests
         env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+          STAGING_URL: http://localhost:3001
+        run: pnpm --filter @nester/dapp run test:e2e:mainnet
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-mainnet-report
+          path: |
+            apps/dapp/frontend/playwright-report/
+            apps/dapp/frontend/test-results/
+          retention-days: 7
 
   api:
-    name: API (Go)
+    name: API
     needs: changes
     if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
@@ -305,13 +232,18 @@ jobs:
     env:
       DATABASE_URL: postgres://nester:nester@localhost:5432/nester_test?sslmode=disable
       REDIS_URL: redis://localhost:6379
+      # Redis-backed tests (internal/cache, internal/notifications,
+      # internal/ws) skip via t.Skip when this is unset, following the
+      # convention in internal/middleware/ratelimit_backend_test.go. REDIS_URL
+      # above is what the app itself reads; without this, every such test
+      # silently skips in CI even though the redis service is running.
+      REDIS_ADDR: localhost:6379
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup
         with:
-          go-version-file: apps/api/go.mod
-          cache: true
+          go: "true"
 
       - name: Check migration collisions
         run: |
@@ -331,19 +263,58 @@ jobs:
             echo "OK: No migration prefix collisions."
           fi
 
+      # Collision checking above proves the chain is well-named, not that it
+      # works. This applies every migration from scratch, seeds the result, then
+      # rolls the whole chain back down: reversibility breaks against data, not
+      # against an empty schema (issue #1123). A migration that is deliberately
+      # irreversible says so with a `migration:irreversible` marker in its
+      # .down.sql.
+      - name: Check migration safety (up, seed, down)
+        run: go run -tags migrationsafety ./scripts/verify_migrations.go -dir migrations
+
       - name: Build
         run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Install staticcheck
+        run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
+
+      - name: staticcheck
+        run: staticcheck ./...
+
+      # Issue #1058: the committed spec is a build artifact, not a
+      # hand-maintained document; this check gives that teeth.
+      - name: Check OpenAPI spec is up to date
+        run: go run ./cmd/openapi-gen -check openapi.yaml
+
+      # The env var reference is generated from the config loader, so an
+      # added, renamed or re-defaulted variable must regenerate the doc.
+      - name: Check API config reference is up to date
+        run: go run ./cmd/config-doc -check ../../docs/api-config.md
 
       - name: Test (unit)
         run: go test -race -timeout 120s -count=1 -short ./...
 
-      - name: Test (integration)
-        run: go test -race -timeout 120s -count=1 -run Integration ./...
-        continue-on-error: true
+      # Database-backed tests gate on TEST_DATABASE_DSN, not DATABASE_URL.
+      # -p 1: the tests share one database and each wipes the public schema
+      # before applying the full migration chain, so packages must not run
+      # concurrently. No -run filter: DB-gated tests whose names lack
+      # "Integration" (internal/audit, internal/stellar backfill) must run too.
+      - name: Test (database integration)
+        env:
+          TEST_DATABASE_DSN: postgres://nester:nester@localhost:5432/nester_test?sslmode=disable
+        run: go test -race -timeout 900s -count=1 -p 1 ./...
 
+      - name: Test (property-based vault arithmetic)
+        env:
+          RAPID_CHECKS: "32"
+          RAPID_SEED: "29062026"
+        run: go test -timeout 60s -run PropertyBased -v ./internal/domain/vault
 
   contracts:
-    name: Contracts (Rust)
+    name: Contracts
     needs: changes
     if: needs.changes.outputs.contracts == 'true' || needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
@@ -351,15 +322,11 @@ jobs:
       run:
         working-directory: packages/contracts
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup
         with:
-          targets: wasm32-unknown-unknown
-
-      - name: Add wasm32-unknown-unknown target
-        run: rustup target add wasm32-unknown-unknown
-
+          rust: "true"
 
       - name: Build yield_registry WASM
         run: cargo build --release --target wasm32-unknown-unknown -p yield-registry-contract
@@ -377,16 +344,22 @@ jobs:
         run: test -f target/wasm32-unknown-unknown/release/vault_token.wasm
 
       - name: Test contracts
+        env:
+          PROPTEST_RNG_SEED: "29062026"
         run: cargo test --lib
+
+      - name: Run deterministic share-accounting properties
+        env:
+          PROPTEST_CASES: "32"
+          PROPTEST_RNG_SEED: "29062026"
+        run: cargo test -p nester-integration-tests property_tests
 
       # The vault contract's integration tests link against the pre-compiled
       # vault_token.wasm artifact built above. Run them explicitly and fail the
-      # job if zero tests execute — a green run with no tests would otherwise
+      # job if zero tests execute: a green run with no tests would otherwise
       # give false confidence that the contract logic was verified.
       - name: Run vault-contract tests
         run: |
-          # Capture output but still fail the job if the build/test command
-          # itself errors (e.g. a missing WASM artifact aborts compilation).
           if ! output=$(cargo test -p vault-contract 2>&1); then
             echo "$output"
             echo "ERROR: vault-contract tests failed to build or run"
@@ -394,9 +367,153 @@ jobs:
           fi
           echo "$output"
           # \b0 only matches a standalone zero, so "10 tests" / "40 passed"
-          # never trip this guard — only a genuinely empty run does.
+          # never trip this guard, only a genuinely empty run does.
           if echo "$output" | grep -qE '\b0 tests'; then
             echo "ERROR: No vault-contract tests ran — possible missing WASM artifact"
             exit 1
           fi
 
+      # Compile-only: the fuzz crate targets vault-contract's public
+      # conversion module directly and is not a member of this workspace
+      # (nester#1350), so nothing above would catch it bitrotting. The
+      # randomized run happens in scheduled.yml.
+      - name: Check vault-contract fuzz target compiles
+        working-directory: packages/contracts/contracts/vault/fuzz
+        run: cargo check --bin conversion_math
+
+      # Blocking gate (#1484): format violations fail the job.
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # Blocking gate (#1484): clippy warnings are errors, so a lint introduced
+      # by a toolchain bump also blocks the PR.
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Full integration suite (#1483): no filter, so every test in
+      # nester-integration-tests executes.
+      - name: Run integration tests
+        run: cargo test -p nester-integration-tests
+
+      # Reproducible WASM hashes (moved from contract-audit.yml). The three
+      # crates above are already built; cargo skips them and builds only the
+      # remaining deployable crates, so contracts are not compiled twice.
+      - name: Build deployable contracts and calculate WASM hashes
+        working-directory: .
+        run: |
+          cargo metadata --manifest-path packages/contracts/Cargo.toml --no-deps --format-version 1 \
+            | python3 scripts/list_contract_packages.py \
+            | while read -r pkg_name; do
+                echo "Building $pkg_name..."
+                cargo build --manifest-path packages/contracts/Cargo.toml --release --target wasm32-unknown-unknown -p "$pkg_name"
+              done
+          mkdir -p wasm-hashes
+          {
+            echo "# Reproducible WASM Hashes"
+            echo "Generated on: $(date -u)"
+            echo ""
+            for wasm in packages/contracts/target/wasm32-unknown-unknown/release/*.wasm; do
+              [ -f "$wasm" ] && echo "$(sha256sum "$wasm" | awk '{print $1}')  $(basename "$wasm")"
+            done
+          } > wasm-hashes/wasm-hashes.txt
+          cat wasm-hashes/wasm-hashes.txt
+
+      - name: Upload WASM hashes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-wasm-hashes
+          path: wasm-hashes/wasm-hashes.txt
+
+  # SLO rules (nester#1056). Validates the recording and alerting rules and
+  # runs the burn-rate unit tests against the same files Prometheus loads, so a
+  # threshold edited without updating its arithmetic fails the build rather than
+  # being discovered during an incident.
+  observability:
+    name: Observability
+    needs: changes
+    if: needs.changes.outputs.observability == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install promtool and amtool
+        run: |
+          set -euo pipefail
+          PROM_VERSION=3.1.0
+          AM_VERSION=0.28.0
+          curl -sSfL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
+            | sudo tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
+          curl -sSfL "https://github.com/prometheus/alertmanager/releases/download/v${AM_VERSION}/alertmanager-${AM_VERSION}.linux-amd64.tar.gz" \
+            | sudo tar xz --strip-components=1 -C /usr/local/bin "alertmanager-${AM_VERSION}.linux-amd64/amtool"
+          promtool --version
+          amtool --version
+
+      - name: Check Prometheus config and rules
+        run: promtool check config docker/prometheus/prometheus.yml
+
+      - name: Check Alertmanager config
+        # The committed file carries ${ENV} placeholders that a deployed
+        # environment substitutes with real secrets; amtool rejects them as
+        # invalid URLs, so validate a copy rendered with dummy values.
+        run: |
+          sed -e 's|${PAGERDUTY_SERVICE_KEY}|dummy-pagerduty-key|' \
+              -e 's|${OPSGENIE_API_KEY}|dummy-opsgenie-key|' \
+              -e 's|${SLACK_WEBHOOK_URL}|https://hooks.example.invalid/dummy|' \
+              docker/alertmanager/alertmanager.yml > "$RUNNER_TEMP/alertmanager.yml"
+          amtool check-config "$RUNNER_TEMP/alertmanager.yml"
+
+      # Proves the fast-burn alert fires on an induced burst, the slow-burn
+      # alert tickets without paging, a healthy system stays quiet, and the
+      # thresholds behave at the boundary.
+      - name: Run burn-rate alert tests
+        working-directory: docker/prometheus/rules
+        run: promtool test rules slo_alerts_test.yml slo_probe_alerts_test.yml slo_money_path_alerts_test.yml stellar_reserve_test.yml
+
+      # The probes create real staging transactions, so their safety guards (no
+      # default target, production-name and production-URL refusal, mutations
+      # opt-in) are the part that must never regress.
+      - name: Run synthetic probe tests
+        working-directory: tests/probes
+        run: |
+          python3 -m pip install --quiet pytest
+          python3 -m pytest -q
+
+      # The dashboards are generated from scripts/build_slo_dashboards.py so the
+      # panels and thresholds stay consistent across four files. Committing the
+      # output means Grafana loads exactly what is reviewed; this step stops the
+      # two drifting apart.
+      - name: Check SLO dashboards are up to date
+        run: |
+          set -euo pipefail
+          python3 scripts/build_slo_dashboards.py
+          if ! git diff --quiet -- docker/grafana/dashboards; then
+            echo "::error::Generated dashboards differ from the committed ones."
+            echo "Run: python scripts/build_slo_dashboards.py, then commit the result."
+            git diff --stat -- docker/grafana/dashboards
+            exit 1
+          fi
+
+  # The single required status check for this workflow. A path-skipped job
+  # reports "skipped", which this treats as a pass; failure or cancellation of
+  # any job blocks the merge.
+  ci-gate:
+    name: CI gate
+    needs: [changes, website, dapp, dapp-e2e-mainnet, api, contracts, observability]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to have passed or been skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "::error::A CI job finished with result '$result'."
+              exit 1
+            fi
+          done

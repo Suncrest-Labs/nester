@@ -47,7 +47,7 @@ func newYieldHarvestServer(t *testing.T, userID uuid.UUID, svc yieldHarvestServi
 func decodeYieldHarvestData(t *testing.T, body io.Reader) service.ListYieldHarvestsOutput {
 	t.Helper()
 	var env struct {
-		Success bool                        `json:"success"`
+		Success bool                            `json:"success"`
 		Data    service.ListYieldHarvestsOutput `json:"data"`
 	}
 	if err := json.NewDecoder(body).Decode(&env); err != nil {
@@ -172,18 +172,81 @@ func TestYieldHarvestHandler_CursorForwarded(t *testing.T) {
 	}
 }
 
-func TestYieldHarvestHandler_InvalidLimit(t *testing.T) {
+func TestYieldHarvestHandler_VaultFilterForwarded(t *testing.T) {
+	userID := uuid.New()
+	vaultID := uuid.New()
+	svc := &fakeYieldHarvestService{
+		output: service.ListYieldHarvestsOutput{Items: []yieldharvest.YieldHarvest{}, NextCursor: ""},
+	}
+	srv := newYieldHarvestServer(t, userID, svc)
+	defer srv.Close()
+
+	resp, err := http.Get(fmt.Sprintf("%s/api/v1/yields/harvests?vault_id=%s", srv.URL, vaultID))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if svc.lastInput.VaultID == nil {
+		t.Fatal("expected vault_id forwarded to service, got nil")
+	}
+	if *svc.lastInput.VaultID != vaultID {
+		t.Errorf("expected vault_id %s forwarded, got %s", vaultID, *svc.lastInput.VaultID)
+	}
+}
+
+func TestYieldHarvestHandler_VaultFilterOptional(t *testing.T) {
+	userID := uuid.New()
+	svc := &fakeYieldHarvestService{
+		output: service.ListYieldHarvestsOutput{Items: []yieldharvest.YieldHarvest{}, NextCursor: ""},
+	}
+	srv := newYieldHarvestServer(t, userID, svc)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/yields/harvests")
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if svc.lastInput.VaultID != nil {
+		t.Errorf("expected no vault filter, got %s", *svc.lastInput.VaultID)
+	}
+}
+
+func TestYieldHarvestHandler_InvalidVaultFilter(t *testing.T) {
 	userID := uuid.New()
 	svc := &fakeYieldHarvestService{}
 	srv := newYieldHarvestServer(t, userID, svc)
 	defer srv.Close()
 
-	resp, err := http.Get(srv.URL + "/api/v1/yields/harvests?limit=abc")
+	resp, err := http.Get(srv.URL + "/api/v1/yields/harvests?vault_id=not-a-uuid")
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", resp.StatusCode)
+	}
+	if svc.lastInput.UserID != uuid.Nil {
+		t.Error("service must not be called for an invalid vault_id")
+	}
+}
+
+func TestYieldHarvestHandler_InvalidLimit(t *testing.T) {
+	userID := uuid.New()
+	svc := &fakeYieldHarvestService{}
+	srv := newYieldHarvestServer(t, userID, svc)
+	defer srv.Close()
+
+	for _, limit := range []string{"abc", "0", "101"} {
+		resp, err := http.Get(srv.URL + "/api/v1/yields/harvests?limit=" + limit)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assertInvalidLimit(t, "harvests limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
 	}
 }

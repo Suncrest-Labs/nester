@@ -3,6 +3,8 @@ package response
 import (
 	"encoding/json"
 	"net/http"
+
+	"github.com/suncrestlabs/nester/apps/api/pkg/apperror"
 )
 
 type Response struct {
@@ -13,8 +15,11 @@ type Response struct {
 }
 
 type ErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code      string                 `json:"code"`
+	Message   string                 `json:"message"`
+	RequestID string                 `json:"request_id,omitempty"`
+	Retryable bool                   `json:"retryable"`
+	Details   []apperror.FieldDetail `json:"details,omitempty"`
 }
 
 type Meta struct {
@@ -86,6 +91,35 @@ func Err(status int, code string, message string) Response {
 	}
 }
 
+// ErrWithRequestID returns an error response that includes the correlation
+// request ID so clients and support can map a failed response back to logs.
+func ErrWithRequestID(status int, code string, message string, requestID string) Response {
+	return Response{
+		Success: false,
+		Error: &ErrorBody{
+			Code:      code,
+			Message:   message,
+			RequestID: requestID,
+		},
+	}
+}
+
+// FromAppError builds the standard error envelope from an *apperror.AppError
+// (issue #1048): Retryable and, for validation errors, per-field Details are
+// derived from the error's Kind rather than the caller having to know them.
+func FromAppError(err *apperror.AppError, requestID string) Response {
+	return Response{
+		Success: false,
+		Error: &ErrorBody{
+			Code:      err.Code,
+			Message:   err.Message,
+			RequestID: requestID,
+			Retryable: err.Kind.Retryable(),
+			Details:   err.Details,
+		},
+	}
+}
+
 // NotFound returns a standard Not Found error response
 func NotFound(resource string) Response {
 	return Response{
@@ -110,8 +144,10 @@ func ValidationErr(details string) Response {
 
 // WriteJSON writes the given response to the ResponseWriter with the specified status code
 func WriteJSON(w http.ResponseWriter, status int, data Response) {
+	if data.Error != nil && data.Error.RequestID != "" {
+		w.Header().Set("X-Request-ID", data.Error.RequestID)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
-

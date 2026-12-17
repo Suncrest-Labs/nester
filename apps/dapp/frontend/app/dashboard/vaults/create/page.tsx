@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Create Vault | Nester",
+  title: "Create Vault",
   description: "Create a new DeFi savings vault with custom allocation strategies.",
 };
 
