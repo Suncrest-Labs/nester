@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   AlertCircle,
   CheckCircle2,
-  Clock3,
   ExternalLink,
   Loader2,
   ShieldCheck,
@@ -25,6 +24,7 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useDepositPreflight } from "@/hooks/useDepositPreflight";
 import { addUsdcTrustline, preflightMessage } from "@/lib/stellar/preflight";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
+import { TransactionProgress } from "@/components/vault/transaction-progress";
 import type { Vault as VaultDefinition, MarketStrategy } from "@/lib/types/vault";
 import { vaultsApi } from "@/lib/api/vaults";
 import {
@@ -36,6 +36,7 @@ import {
   TransactionTimeoutError,
   truncateTxHash,
   type TransactionReceipt,
+  type TxProgress,
 } from "@/lib/stellar/transaction";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -72,6 +73,13 @@ function humanizeError(err: unknown): string {
     return err.message;
   }
   return "An unexpected error occurred. Please try again.";
+}
+
+function formatSharePrice(price: number) {
+  return price.toLocaleString("en-US", {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 7,
+  });
 }
 
 // ── ModalShell ────────────────────────────────────────────────────────────────
@@ -151,36 +159,6 @@ function ModalShell({
   );
 }
 
-// ── Transaction steps ─────────────────────────────────────────────────────────
-
-// executeVaultDeposit builds, signs and submits in one call without exposing
-// intermediate stages, so "signing" and "submitting" are never assigned. Keep
-// the steps mapped to states that actually occur; listing unreachable ones
-// leaves the indicator permanently stuck on the first step.
-const TX_STEPS: {
-  label: string;
-  /** States in which this step counts as already done. */
-  activeStates: ActionState[];
-  /** The single state in which this step is the one currently running. */
-  currentState: ActionState;
-}[] = [
-  {
-    label: "Build and sign",
-    activeStates: ["building", "pending", "success"],
-    currentState: "building",
-  },
-  {
-    label: "Submit to network",
-    activeStates: ["pending", "success"],
-    currentState: "pending",
-  },
-  {
-    label: "Confirmed on-chain",
-    activeStates: ["success"],
-    currentState: "success",
-  },
-];
-
 // ── DepositModal ──────────────────────────────────────────────────────────────
 
 interface DepositModalProps {
@@ -226,6 +204,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   const [state, setState] = useState<ActionState>("input");
   const [errorMsg, setErrorMsg] = useState("");
   const [receipt, setReceipt] = useState<TransactionReceipt | null>(null);
+  const [progress, setProgress] = useState<TxProgress | null>(null);
   const [userAssetOverride, setUserAssetOverride] = useState<"USDC" | "XLM" | null>(null);
   const [selectedStrategy, setSelectedStrategy] = useState<MarketStrategy | null>(
     vault?.strategies?.[0] ?? null
@@ -304,14 +283,15 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     previewParams,
     open && state === "input" && !validationError
   );
-  const sharesExpected =
-    depositPreview?.available && depositPreview.sharesExpected > BigInt(0)
-      ? Number(depositPreview.sharesExpected) / 1e7
-      : amount;
-  const minSharesReceived =
-    depositPreview?.available && depositPreview.sharesExpected > BigInt(0)
-      ? Number(applySlippage(depositPreview.sharesExpected, slippageBps)) / 1e7
-      : null;
+  const hasSharePreview =
+    !!depositPreview?.available && depositPreview.sharesExpected > BigInt(0);
+  // Same preview_deposit simulation the contract uses to mint, so this matches
+  // the on-chain shares up to rounding (#1755).
+  const sharesExpected = hasSharePreview ? Number(depositPreview!.sharesExpected) / 1e7 : null;
+  const sharePrice = sharesExpected && amount > 0 ? amount / sharesExpected : null;
+  const minSharesReceived = hasSharePreview
+    ? Number(applySlippage(depositPreview!.sharesExpected, slippageBps)) / 1e7
+    : null;
 
   const effectiveApy = selectedStrategy ? selectedStrategy.apy / 100 : (meta ? meta.apy : 0);
   const estimatedYield = amount * effectiveApy;
@@ -321,6 +301,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     setState("input");
     setErrorMsg("");
     setReceipt(null);
+    setProgress(null);
     onClose();
   };
 
@@ -358,6 +339,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
 
     try {
       setState("pending");
+      setProgress({ stage: "simulate" });
       const quoteParams = {
         walletAddress: address,
         contractId: vault.contractAddress,
@@ -378,6 +360,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
         vaultId: vault.id,
         asset: selectedAsset,
         minSharesOut,
+        onProgress: setProgress,
       });
 
       setReceipt(txReceipt);
@@ -589,7 +572,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   },
                   {
                     label: "nVault shares to receive",
-                    value: formatCurrency(sharesExpected),
+                    value: sharesExpected !== null ? formatCurrency(sharesExpected) : "—",
                   },
                   {
                     label: "Minimum received",
@@ -614,6 +597,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                   </div>
                 ))}
               </div>
+
+              {amount > 0 && !validationError && (
+                <p data-testid="deposit-share-preview" className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                  {sharesExpected !== null && sharePrice !== null
+                    ? `You receive ≈${formatCurrency(sharesExpected)} nVault shares at ${formatSharePrice(sharePrice)} ${selectedAsset}/share. No deposit fee; a ${meta?.performanceFeePct ?? 0}% performance fee on yield and any early-exit penalty apply at withdrawal.`
+                    : "Fetching the current share price…"}
+                </p>
+              )}
             </div>
           </div>
 
@@ -623,41 +614,11 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
                 Transaction Flow
               </p>
-              <div className="mt-4 space-y-3">
-                {TX_STEPS.map(({ label, activeStates, currentState }) => {
-                  const done = activeStates.includes(state);
-                  // Match on the state, not the label. Comparing against
-                  // label strings silently breaks the moment a label is
-                  // reworded.
-                  const active = state === currentState;
-                  return (
-                    <div
-                      key={label}
-                      className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3"
-                    >
-                      <div
-                        className={cn(
-                          "flex h-8 w-8 items-center justify-center rounded-full border",
-                          done && !active
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-600"
-                            : active
-                              ? "border-blue-200 bg-blue-50 text-blue-600"
-                              : "border-border bg-secondary/40 text-muted-foreground",
-                        )}
-                      >
-                        {active ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : done ? (
-                          <CheckCircle2 className="h-4 w-4" />
-                        ) : (
-                          <Clock3 className="h-4 w-4" />
-                        )}
-                      </div>
-                      <span className="text-sm text-foreground/80">{label}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <TransactionProgress
+                className="mt-4"
+                progress={state === "input" ? null : progress}
+                failed={state === "error"}
+              />
               {state === "input" && (
                 <div className="mt-5 rounded-2xl border border-border bg-secondary/20 p-4">
                   <div className="flex items-start gap-3">
@@ -676,6 +637,14 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
         {/* ── Bottom: status + actions (always visible) ── */}
 
         <div className="border-t border-border px-6 pb-6 pt-5">
+          {state !== "input" && progress && (
+            <TransactionProgress
+              className="mb-4 lg:hidden"
+              progress={state === "input" ? null : progress}
+              failed={state === "error"}
+            />
+          )}
+
           {state === "success" && receipt && (
             <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
               <div className="flex items-center gap-2 text-emerald-700">
@@ -759,7 +728,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
               <button
                 onClick={
                   state === "error"
-                    ? () => { setState("input"); setErrorMsg(""); }
+                    ? () => { setState("input"); setErrorMsg(""); setProgress(null); }
                     : handleDeposit
                 }
                 disabled={

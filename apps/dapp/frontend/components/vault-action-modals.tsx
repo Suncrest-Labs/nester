@@ -9,6 +9,7 @@ import { useQuoteTimestamp } from "@/hooks/useQuoteTimestamp";
 import { SlippageControl } from "@/components/slippage-control";
 import { applySlippage, applySlippageToAmount, minReceivedUnits, resolveFreshQuote } from "@/lib/slippage";
 import { ReportProblemButton } from "@/components/report-problem-button";
+import { TransactionProgress } from "@/components/vault/transaction-progress";
 import { NetworkFeeDisplay } from "@/components/stellar/NetworkFeeEstimate";
 import { useTokenPrices } from "@/hooks/useTokenPrices";
 import { motion, AnimatePresence } from "framer-motion";
@@ -44,6 +45,7 @@ import {
     TransactionTimeoutError,
     NetworkMismatchError,
     WalletDisconnectedError,
+    type TxProgress,
 } from "@/lib/stellar/transaction";
 import { cn } from "@/lib/utils";
 import { type VaultContract as VaultDefinition, type SupportedAsset, vaultContracts as vaultDefinitions, getVaultContractById as getVaultById } from "@/lib/vault-contracts";
@@ -738,6 +740,7 @@ export function WithdrawModal({
     const [showLargeWarning, setShowLargeWarning] = useState(false);
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
+    const [progress, setProgress] = useState<TxProgress | null>(null);
     const { prices: tokenPrices } = useTokenPrices();
     const [receipt, setReceipt] = useState<{
         txHash: string;
@@ -799,6 +802,7 @@ export function WithdrawModal({
         setState("input");
         setError("");
         setReceipt(null);
+        setProgress(null);
         setShowLargeWarning(false);
         onClose();
     };
@@ -810,6 +814,7 @@ export function WithdrawModal({
         setError("");
         setState("confirming");
         setShowLargeWarning(false);
+        setProgress({ stage: "simulate" });
 
         try {
             const vaultDef = getVaultById(position.vaultId);
@@ -833,10 +838,11 @@ export function WithdrawModal({
                 shares: freshQuote.sharesBurned,
                 minAssetsOut: applySlippageToAmount(freshQuote.netAmount, slippageBps),
             });
+            setProgress({ stage: "sign" });
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
-            const txReceipt = await submitTransaction(signedXdr);
+            const txReceipt = await submitTransaction(signedXdr, setProgress);
 
             const result = recordWithdrawal({
                 positionId: position.id,
@@ -1039,6 +1045,10 @@ export function WithdrawModal({
                             </div>
                         ))}
                     </div>
+
+                    {state !== "input" && progress && (
+                        <TransactionProgress progress={progress} failed={state === "error"} />
+                    )}
 
                     {/* Success receipt */}
                     {state === "success" && receipt && (

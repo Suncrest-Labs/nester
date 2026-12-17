@@ -33,6 +33,14 @@ function spendableXlm(account: PreflightAccount): number {
   return account.xlmBalance - reserve - account.sellingLiabilitiesXlm;
 }
 
+/**
+ * True when the account cannot pay network fees: unfunded on this network, or
+ * its spendable XLM is below the fee buffer (#1754).
+ */
+export function lacksFeeXlm(account: PreflightAccount | null): boolean {
+  return !account || spendableXlm(account) < ESTIMATED_FEE_XLM;
+}
+
 export function evaluatePreflight(params: {
   account: PreflightAccount | null;
   asset: "USDC" | "XLM";
