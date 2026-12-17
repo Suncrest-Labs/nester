@@ -8,8 +8,8 @@
 //! stayed green while being unable to drive any deployed pair.
 //!
 //! Fidelity covers what the adapter depends on: the router's `add_liquidity`,
-//! `remove_liquidity` and `swap_exact_tokens_for_tokens`, and the pair's
-//! `get_reserves`, `total_supply` and `token_0`. Pricing is a constant-product
+//! `remove_liquidity`, `router_quote` and `swap_exact_tokens_for_tokens`, and
+//! the pair's reserves, LP transfers and supply. Pricing is a constant-product
 //! curve so swap output moves with the reserves, as it does on-chain.
 
 use soroban_sdk::{contract, contractimpl, contracttype, token, Address, Env};
@@ -71,6 +71,20 @@ impl MockSoroswapPair {
             .instance()
             .get(&PairKey::Balance(id))
             .unwrap_or(0)
+    }
+
+    /// LP tokens move to the pair before the router burns them.
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        from.require_auth();
+        let held = Self::balance(env.clone(), from.clone());
+        assert!(amount >= 0 && held >= amount);
+        env.storage()
+            .instance()
+            .set(&PairKey::Balance(from), &(held - amount));
+        let received = Self::balance(env.clone(), to.clone());
+        env.storage()
+            .instance()
+            .set(&PairKey::Balance(to), &(received + amount));
     }
 
     pub fn approve(_env: Env, _from: Address, _spender: Address, _amount: i128, _expiration: u32) {}
