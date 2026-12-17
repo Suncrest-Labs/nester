@@ -2,8 +2,8 @@
   "schema_version": 2,
   "ledger_snapshot": {
     "protocol_version": 30,
-    "sequence_number": 66044151,
-    "timestamp": 1797512080,
+    "sequence_number": 66046117,
+    "timestamp": 1797521913,
     "network_id": "7ac33997544e3175d266bd022439b22cdb16508c01163f26e5cb2a3e1045a979",
     "base_reserve": 5000000,
     "min_persistent_entry_ttl": 2073600,
@@ -139,7 +139,34 @@
       },
       {
         "entry": {
-          "last_modified_ledger_seq": 66043408,
+          "last_modified_ledger_seq": 66007671,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Balance"
+                  },
+                  {
+                    "address": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "i128": "1000"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 68081026
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 66046106,
           "data": {
             "contract_data": {
               "ext": "v0",
@@ -173,7 +200,7 @@
                         "u32": 2
                       },
                       "val": {
-                        "i128": "95361315019"
+                        "i128": "95517570956"
                       }
                     },
                     {
@@ -181,7 +208,7 @@
                         "u32": 3
                       },
                       "val": {
-                        "i128": "11388080715"
+                        "i128": "11370085522"
                       }
                     },
                     {
@@ -256,7 +283,7 @@
       },
       {
         "entry": {
-          "last_modified_ledger_seq": 66043408,
+          "last_modified_ledger_seq": 66046106,
           "data": {
             "contract_data": {
               "ext": "v0",
@@ -279,7 +306,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "95361315019"
+                      "i128": "95517570956"
                     }
                   },
                   {
@@ -616,7 +643,7 @@
       },
       {
         "entry": {
-          "last_modified_ledger_seq": 66043408,
+          "last_modified_ledger_seq": 66046106,
           "data": {
             "contract_data": {
               "ext": "v0",
@@ -639,7 +666,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "11388080715"
+                      "i128": "11370085522"
                     }
                   },
                   {
@@ -898,6 +925,8 @@
   "known_absent": [
     "AAAAAAAAAADqDZPW1BmDEj0fMLzm8EWFMFDQspeagIs43gf9RnSGwA==",
     "AAAABgAAAAEZ8eO7N7dwcAmMtcz6pcALKRf+FuOedCTuKbLCXdd65wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAAAAAADqDZPW1BmDEj0fMLzm8EWFMFDQspeagIs43gf9RnSGwAAAAAE=",
+    "AAAABgAAAAEZ8eO7N7dwcAmMtcz6pcALKRf+FuOedCTuKbLCXdd65wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAZWCoAoYTyjg/rb7E8QLnleusjXWx3dMKhA2+WSuCnnWAAAAAQ==",
+    "AAAABgAAAAEltPzYWa7C+mNIQ4xImzw8EMmLbSG+T9PLMMtolT75dwAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAZWCoAoYTyjg/rb7E8QLnleusjXWx3dMKhA2+WSuCnnWAAAAAQ==",
     "AAAABgAAAAGVgqAKGE8o4P62+xPEC55XrrI11sd3TCoQNvlkrgp51gAAABQAAAAB",
     "AAAABgAAAAGetNfgUoqCcXctaWzcaNHasgv02KBwMqNeDwKZhqzFHgAAABUOWEdQFwSDCAAAAAA=",
     "AAAABgAAAAGetNfgUoqCcXctaWzcaNHasgv02KBwMqNeDwKZhqzFHgAAABVM5l8NaFYv7wAAAAA=",
@@ -905,18 +934,18 @@
   ],
   "report": {
     "discovery_rounds": 2,
-    "present_entries": 15,
-    "absent_entries": 6,
+    "present_entries": 16,
+    "absent_entries": 8,
     "final_replay_rpc_reads": 0
   },
   "provenance": {
     "rpc_origin": "https://mainnet.sorobanrpc.com",
     "network_passphrase": "Public Global Stellar Network ; September 2015",
-    "ledger_sequence": 66044151,
-    "ledger_hash": "1d3db099ca1a8bd34ee5bcfc9b0605d6a1c63be5f5e8112288f79b19ba62793d",
+    "ledger_sequence": 66046117,
+    "ledger_hash": "4ca108e85233a995991f8ae6ef9170f0cabba91ee81551143f438bbc15fee1b8",
     "protocol_version": 30
   },
-  "ledger_digest": "5b6501d6b16633cbed0ab56614166e57da70df1a5c4d904dafc45adc45e87735",
-  "inventory_digest": "d1c0af838b3d3100c9c6d8fb267cb1e34bc865e75112cc4ebe4b6a9fadb7f10e",
-  "canonical_digest": "55f6e29e5433ce20eaa178a8dc5377544a0aafc927a1bf2811ce55ff4dd2148b"
+  "ledger_digest": "84451eb7f3a3af45cb481348c2f6838d12426424a1fba4e51037065cf0d89411",
+  "inventory_digest": "37df1c87d98c0ea2bb00f3b79ba5d70bd99aee4ab274b86dd99f07a400f2b239",
+  "canonical_digest": "f5baf79926802d71210f34c777be213f38533605fde183bc75985a2c5858fca4"
 }

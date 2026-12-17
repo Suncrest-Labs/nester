@@ -81,9 +81,22 @@ fn deposit_swaps_half_and_mints_lp_units() {
     assert!(units > 0, "a deposit must mint LP units");
     assert_eq!(s.usdc.balance(&s.vault), 0, "the vault's asset moved in");
     assert_eq!(s.adapter.max_withdraw(), units);
-    // Half was swapped into the paired asset, so the pair holds more of both.
-    let (r0, r1) = s.pair.get_reserves();
-    assert!(r0 > 1_000_000 && r1 < 1_000_000 + 10_000);
+    // The swap yields 4,960 XLM units. At the new ratio the router pulls 4,950.
+    assert_eq!(s.xlm.balance(&s.adapter.address), 10);
+    assert_eq!(s.usdc.balance(&s.pair.address), 1_010_000);
+    assert_eq!(s.pair.balance(&s.adapter.address), units);
+}
+
+#[test]
+fn deposit_keeps_unused_underlying_when_xlm_limits_liquidity() {
+    let s = setup(1_000_000, 1_000_000);
+    s.usdc_admin.mint(&s.vault, &2_000);
+
+    s.adapter.deposit(&s.vault, &2_000, &0);
+
+    // The router pairs all 996 XLM units with 997 of the remaining 1,000 USDC units.
+    assert_eq!(s.usdc.balance(&s.adapter.address), 3);
+    assert_eq!(s.xlm.balance(&s.adapter.address), 0);
 }
 
 #[test]
@@ -109,6 +122,8 @@ fn withdraw_returns_the_underlying_asset_only() {
     // The paired asset is swapped back, never handed to the vault.
     assert_eq!(s.xlm.balance(&s.vault), 0);
     assert_eq!(s.adapter.max_withdraw(), 0);
+    assert_eq!(s.pair.balance(&s.adapter.address), 0);
+    assert_eq!(s.xlm.balance(&s.adapter.address), 0);
 }
 
 #[test]

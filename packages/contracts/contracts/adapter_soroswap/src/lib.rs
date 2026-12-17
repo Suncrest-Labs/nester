@@ -35,6 +35,7 @@ soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/
 use nester_common::adapters::{AdapterApy, ApyConfidence, YieldAdapter};
 use nester_common::{emit_event, ContractError};
 use soroban_sdk::{
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractimpl, contracttype, panic_with_error, symbol_short, token, Address, Env,
     IntoVal, Symbol, Vec,
 };
@@ -111,6 +112,36 @@ fn units_held(env: &Env) -> i128 {
     env.storage().instance().get(&DataKey::Units).unwrap_or(0)
 }
 
+/// The router pulls from the adapter. Authorize only the exact transfer to
+/// the configured pair for this invocation.
+fn pair_transfer(
+    env: &Env,
+    token: &Address,
+    pair: &Address,
+    amount: i128,
+) -> InvokerContractAuthEntry {
+    InvokerContractAuthEntry::Contract(SubContractInvocation {
+        context: ContractContext {
+            contract: token.clone(),
+            fn_name: symbol_short!("transfer"),
+            args: (env.current_contract_address(), pair.clone(), amount).into_val(env),
+        },
+        sub_invocations: Vec::new(env),
+    })
+}
+
+/// Read reserves in adapter order, even when the underlying is token 1.
+fn reserves(env: &Env, pair: &Address, underlying: &Address) -> (i128, i128) {
+    let (r0, r1): (i128, i128) =
+        env.invoke_contract(pair, &Symbol::new(env, "get_reserves"), Vec::new(env));
+    let token_0: Address = env.invoke_contract(pair, &symbol_short!("token_0"), Vec::new(env));
+    if *underlying == token_0 {
+        (r0, r1)
+    } else {
+        (r1, r0)
+    }
+}
+
 /// Swaps `amount_in` of `from_token` into `to_token` through the router.
 fn swap(
     env: &Env,
@@ -123,11 +154,11 @@ fn swap(
     let me = env.current_contract_address();
     let path = soroban_sdk::vec![env, from_token.clone(), to_token.clone()];
 
-    // The adapter owns these tokens, so it funds the pair directly rather
-    // than delegating a pull to the router. A V2-style router settles the
-    // trade from balances already sitting in the pair.
     let pair: Address = get(env, &DataKey::Pair);
-    token::Client::new(env, from_token).transfer(&me, &pair, &amount_in);
+    env.authorize_as_current_contract(soroban_sdk::vec![
+        env,
+        pair_transfer(env, from_token, &pair, amount_in),
+    ]);
 
     let amounts: Vec<i128> = env.invoke_contract(
         &router,
@@ -225,16 +256,7 @@ impl SoroswapAdapterContract {
             return 0;
         }
 
-        let (reserve_0, reserve_1): (i128, i128) =
-            env.invoke_contract(&pair, &Symbol::new(env, "get_reserves"), Vec::new(env));
-        let token_0: Address =
-            env.invoke_contract(&pair, &Symbol::new(env, "token_0"), Vec::new(env));
-
-        let underlying_reserve = if token_0 == underlying {
-            reserve_0
-        } else {
-            reserve_1
-        };
+        let (underlying_reserve, _) = reserves(env, &pair, &underlying);
 
         // Both sides are counted: the position is half underlying and half
         // paired by value at the pool's own ratio, so valuing only the
@@ -268,14 +290,31 @@ impl YieldAdapter for SoroswapAdapterContract {
         let paired_amount = swap(&env, &underlying, &paired, half, 0);
 
         let underlying_remaining = amount - half;
-        // Both legs are moved into the pair before the router settles them.
-        let pair: Address = get(&env, &DataKey::Pair);
-        token::Client::new(&env, &underlying).transfer(&me, &pair, &underlying_remaining);
-        token::Client::new(&env, &paired).transfer(&me, &pair, &paired_amount);
 
-        // The router settles the exact ratio and mints. Minimums are 0 on each
-        // leg because the router returns any unused remainder, and the real
-        // guard is min_units_out on what was actually minted.
+        // The router pulls the limiting leg and quotes the other one against
+        // the post-swap reserves. Authorize the amounts it will actually use.
+        let pair: Address = get(&env, &DataKey::Pair);
+        let (reserve_a, reserve_b) = reserves(&env, &pair, &underlying);
+        let quote = |amount: i128, from: i128, to: i128| -> i128 {
+            env.invoke_contract(
+                &router,
+                &Symbol::new(&env, "router_quote"),
+                (amount, from, to).into_val(&env),
+            )
+        };
+        let optimal_b = quote(underlying_remaining, reserve_a, reserve_b);
+        let (amount_a, amount_b) = if optimal_b <= paired_amount {
+            (underlying_remaining, optimal_b)
+        } else {
+            (quote(paired_amount, reserve_b, reserve_a), paired_amount)
+        };
+        env.authorize_as_current_contract(soroban_sdk::vec![
+            &env,
+            pair_transfer(&env, &underlying, &pair, amount_a),
+            pair_transfer(&env, &paired, &pair, amount_b),
+        ]);
+
+        // Keep the original desired amounts so the router rounds only once.
         let (_used_a, _used_b, minted): (i128, i128, i128) = env.invoke_contract(
             &router,
             &Symbol::new(&env, "add_liquidity"),
@@ -330,6 +369,12 @@ impl YieldAdapter for SoroswapAdapterContract {
         let router: Address = get(&env, &DataKey::Router);
         let me = env.current_contract_address();
 
+        // remove_liquidity first transfers LP units back to the pair for burning.
+        let pair: Address = get(&env, &DataKey::Pair);
+        env.authorize_as_current_contract(soroban_sdk::vec![
+            &env,
+            pair_transfer(&env, &pair, &pair, units),
+        ]);
         let (_amount_a, _amount_b): (i128, i128) = env.invoke_contract(
             &router,
             &Symbol::new(&env, "remove_liquidity"),

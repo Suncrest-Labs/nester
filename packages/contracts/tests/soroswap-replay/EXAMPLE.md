@@ -1,32 +1,36 @@
-# A 10 USDC deposit through the Soroswap adapter
+# Deposit and withdraw 10 USDC through the Soroswap adapter
 
-[The native test](../../contracts/adapter_soroswap/src/test.rs) expects
-the adapter to swap half the deposit and receive LP units. The
-[mock router](../../libs/test_utils/src/mocks/soroswap_router.rs)
-updates the reserves after the adapter has transferred tokens to the pair.
+[The replay](tests/deposit.rs) runs a locally built Nester adapter against
+the Soroswap router, factory and XLM/USDC pair from [Mainnet ledger
+66,046,117](https://horizon.stellar.org/ledgers/66046117). Each test starts
+from a fresh copy of the same reserves. No transaction is submitted.
 
-[This replay](tests/deposit.rs) uses the current adapter Wasm with the
-Soroswap router, factory and XLM/USDC pair from
-[Mainnet ledger 66,044,151](https://horizon.stellar.org/ledgers/66044151).
-A local account stands in for the vault. Its balances, USDC trustline and
-authorization are set up locally. No transaction is submitted.
+## What the router pulls
 
-## Observed behavior
+The adapter previously transferred 5 USDC to the pair before calling the
+router. The router then tried to transfer those tokens from the adapter
+and the host rejected the nested call. The old mock only moved reserves
+and paid out the other token, so the native test missed that second debit.
 
-1. The adapter sends 5 USDC to the pair before invoking the router. The
-   router also requests a USDC transfer from the adapter. The nested
-   transfer fails authorization in this replay. The outer call aborts,
-   leaving the vault with its 10 USDC and both reserves unchanged.
-2. With the original reserves, the local account calls the same router
-   directly. It exchanges 5 USDC for 41.5613774 XLM. Adding liquidity uses
-   the remaining 5 USDC and 41.5042101 XLM. The pair credits 121,610,470
-   raw LP units to the account.
+The [adapter](../../contracts/adapter_soroswap/src/lib.rs) now authorizes
+the exact transfers to the pair. The amount of XLM the router uses depends
+on the reserves **after** the swap.
 
-The test pins the rollback and the successful control. It currently
-reproduces the mismatch. A settlement fix should replace the rejection
-assertion with a check of the adapter's minted LP balance.
-The direct control uses account authorization and does not establish
-contract-to-contract authorization for the adapter.
+| Step | Result in this snapshot |
+| --- | --- |
+| Swap 5 USDC | 41.6950770 XLM received |
+| Add liquidity | 5 USDC and 41.6374378 XLM used, leaving 0.0576392 XLM |
+| LP credited to the adapter | 121,802,663 raw units, matching the direct router call |
+| Redeem the full position | 9.9701752 USDC credited to the vault, zero LP and XLM left on the adapter |
+
+The test first asks for one extra LP unit. The adapter returns
+`SlippageExceeded`, the vault retains all 10 USDC and both reserves stay
+unchanged. The next deposit succeeds at the exact minimum.
+
+A funded local account stands in for the vault. The host records only
+that account as an external authorizer on deposit and withdrawal. The
+test mocks account authorization and does not exercise a live vault or
+verify signatures.
 
 ## Run locally
 
@@ -47,5 +51,5 @@ cargo +1.98.0 test --locked --offline
 [Kanatoko](https://crates.io/crates/kanatoko) loads the stored ledger state
 and runs the locally built adapter in memory. The fixture includes the
 deployed [Soroswap contracts](https://github.com/soroswap/core)
-([Apache-2.0](fixtures/LICENSE-APACHE)). The SDK 21 contracts workspace
-and its lockfile are unchanged.
+([Apache-2.0](fixtures/LICENSE-APACHE)). The replay is separate from the SDK 21
+workspace and uses its own lockfile.
