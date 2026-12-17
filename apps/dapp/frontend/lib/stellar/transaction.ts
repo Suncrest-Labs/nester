@@ -537,6 +537,21 @@ export async function signTransaction(txXdr: string): Promise<string> {
   return result.signedTxXdr;
 }
 
+// ── Progress ─────────────────────────────────────────────────────────────────
+
+/** Steps a vault transaction goes through, in order (#1757). */
+export const TX_STAGES = ["simulate", "sign", "submit", "confirmed"] as const;
+export type TxStage = (typeof TX_STAGES)[number];
+
+export interface TxProgress {
+  stage: TxStage;
+  txHash?: string;
+  /** stellar.expert link, present once the transaction has been submitted. */
+  explorerUrl?: string;
+}
+
+export type OnTxProgress = (progress: TxProgress) => void;
+
 // ── Submission + polling ──────────────────────────────────────────────────────
 
 const POLL_INTERVAL_MS = 2_000;
@@ -550,10 +565,13 @@ const MAX_POLL_ATTEMPTS = 15; // 30 seconds total
  * @throws {TransactionTimeoutError} if confirmation is not received in time.
  */
 export async function submitTransaction(
-  signedXdr: string
+  signedXdr: string,
+  onProgress?: OnTxProgress
 ): Promise<TransactionReceipt> {
   const network = getCurrentNetwork();
   const server = getServer(network.rpcUrl);
+
+  onProgress?.({ stage: "submit" });
 
   // Re-parse from signed XDR so we have a Transaction object to submit
   const tx = new Transaction(signedXdr, network.networkPassphrase);
@@ -569,6 +587,8 @@ export async function submitTransaction(
   }
 
   const txHash = sendResult.hash;
+  const expertUrl = `${network.stellarExpertUrl}/tx/${txHash}`;
+  onProgress?.({ stage: "submit", txHash, explorerUrl: expertUrl });
 
   // Poll for confirmation
   for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
@@ -577,6 +597,7 @@ export async function submitTransaction(
     const getResult = await server.getTransaction(txHash);
 
     if (getResult.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+      onProgress?.({ stage: "confirmed", txHash, explorerUrl: expertUrl });
       return {
         txHash,
         explorerUrl: `${network.explorerUrl}/tx/${txHash}`,
@@ -630,8 +651,9 @@ export async function executeVaultDeposit(params: {
   asset: "USDC" | "XLM";
   amount: bigint | string;
   minSharesOut: bigint;
+  onProgress?: OnTxProgress;
 }): Promise<TransactionReceipt> {
-  const { walletAddress, contractId, amount, minSharesOut } = params;
+  const { walletAddress, contractId, amount, minSharesOut, onProgress } = params;
 
   if (!isRealContractId(contractId)) {
     throw new Error("Vault is not yet live. Deposits are currently disabled.");
@@ -639,10 +661,16 @@ export async function executeVaultDeposit(params: {
 
   await assertWalletOnDappNetwork();
   const signedXdr = await signWithExpiryRebuild(
-    () => buildDepositTransaction({ walletAddress, contractId, amount, minSharesOut }),
-    signTransaction
+    () => {
+      onProgress?.({ stage: "simulate" });
+      return buildDepositTransaction({ walletAddress, contractId, amount, minSharesOut });
+    },
+    (xdr) => {
+      onProgress?.({ stage: "sign" });
+      return signTransaction(xdr);
+    }
   );
-  return submitTransaction(signedXdr);
+  return submitTransaction(signedXdr, onProgress);
 }
 
 export async function executeVaultWithdraw(params: {
@@ -652,8 +680,9 @@ export async function executeVaultWithdraw(params: {
   asset: "USDC" | "XLM";
   shares: number;
   minAssetsOut?: bigint | number;
+  onProgress?: OnTxProgress;
 }): Promise<TransactionReceipt> {
-  const { walletAddress, contractId, shares, minAssetsOut } = params;
+  const { walletAddress, contractId, shares, minAssetsOut, onProgress } = params;
 
   if (!isRealContractId(contractId)) {
     throw new Error("Vault is not yet live. Withdrawals are currently disabled.");
@@ -661,10 +690,16 @@ export async function executeVaultWithdraw(params: {
 
   await assertWalletOnDappNetwork();
   const signedXdr = await signWithExpiryRebuild(
-    () => buildWithdrawTransaction({ walletAddress, contractId, shares, minAssetsOut }),
-    signTransaction
+    () => {
+      onProgress?.({ stage: "simulate" });
+      return buildWithdrawTransaction({ walletAddress, contractId, shares, minAssetsOut });
+    },
+    (xdr) => {
+      onProgress?.({ stage: "sign" });
+      return signTransaction(xdr);
+    }
   );
-  return submitTransaction(signedXdr);
+  return submitTransaction(signedXdr, onProgress);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
