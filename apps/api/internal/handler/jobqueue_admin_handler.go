@@ -39,9 +39,10 @@ func (h *JobQueueAdminHandler) Register(mux *http.ServeMux) {
 }
 
 func (h *JobQueueAdminHandler) listDead(w http.ResponseWriter, r *http.Request) {
-	limit := parseAdminIntQuery(r.URL.Query().Get("limit"), defaultAdminPerPage)
-	if limit > maxAdminPerPage {
-		limit = maxAdminPerPage
+	limit, err := parseLimit(r, defaultAdminPerPage, maxAdminPerPage)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 	offset := 0
 	if page := parseAdminIntQuery(r.URL.Query().Get("page"), defaultAdminPage); page > 1 {

@@ -83,3 +83,47 @@ Already documented and implemented independently of this issue:
 (the `Deprecation`/`Sunset`/`Link` header implementation). This satisfies
 #1058's "Versioning and deprecation policy documented" acceptance criterion
 without new work here.
+
+## List `limit` parameter
+
+Every list endpoint that accepts a `?limit=N` query parameter validates it the
+same way, through one shared helper (`parseLimit` in
+`apps/api/internal/handler/limit.go`, backed by `listquery.ParseLimit`):
+
+- **Missing or empty** `limit` uses the endpoint's default.
+- **An integer from 1 to the endpoint's maximum** is used as given.
+- **Anything else is rejected.** That covers a non-integer, zero, a negative
+  value, or a value above the maximum. The response is always `400 Bad
+  Request` with error code `INVALID_LIMIT`:
+
+  ```json
+  {
+    "success": false,
+    "data": null,
+    "error": {
+      "code": "INVALID_LIMIT",
+      "message": "limit must be an integer between 1 and 100",
+      "retryable": false
+    }
+  }
+  ```
+
+Invalid values are never clamped or silently replaced with the default, so a
+client always gets either the number of rows it asked for (at most) or an
+explicit error.
+
+| Endpoint                                         | Default | Maximum |
+| ------------------------------------------------ | ------- | ------- |
+| `GET /api/v1/activity`                           | 20      | 100     |
+| `GET /api/v1/yields`, `/yield-opportunities`     | 20      | 100     |
+| `GET /api/v1/yield-opportunities/compare-all`    | 100     | 100     |
+| `GET /api/v1/yields/harvests`                    | 20      | 100     |
+| `GET /api/v1/transactions`                       | 20      | 100     |
+| `GET /api/v1/vaults/{id}/risk/history`           | 20      | 100     |
+| `GET /api/v1/webhooks/{id}/deliveries`           | 50      | 200     |
+| `GET /api/v1/admin/backfill`                     | 50      | 200     |
+| `GET /api/v1/admin/jobs/dead`                    | 50      | 200     |
+
+New list endpoints must use `parseLimit` rather than parsing `limit` by hand.
+Page-based endpoints that take `page`/`per_page` instead of `limit` are
+unchanged.

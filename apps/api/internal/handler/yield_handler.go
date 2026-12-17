@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +90,12 @@ const maxYieldCompare = 5
 // otherwise silently clamp to.
 const maxYieldComparisonLimit = 100
 
+// Defaults and caps for GET /api/v1/yields?limit=N.
+const (
+	defaultYieldListLimit = 20
+	maxYieldListLimit     = 100
+)
+
 // compareAll returns a side-by-side comparison across every active yield
 // source (nester#950), unlike compare above, which requires the caller to
 // name 2-5 protocols. There is no protocol selection here: the whole point is
@@ -102,14 +107,10 @@ func (h *YieldHandler) compareAll(w http.ResponseWriter, r *http.Request) {
 		chain = "Stellar"
 	}
 
-	limit := maxYieldComparisonLimit
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > maxYieldComparisonLimit {
-			response.WriteJSON(w, http.StatusBadRequest, response.Err(http.StatusBadRequest, "INVALID_LIMIT", "limit must be between 1 and 100"))
-			return
-		}
-		limit = parsed
+	limit, err := parseLimit(r, maxYieldComparisonLimit, maxYieldComparisonLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	comparison, err := h.svc.GetYieldComparison(r.Context(), chain, limit)
@@ -134,11 +135,10 @@ func (h *YieldHandler) list(w http.ResponseWriter, r *http.Request) {
 		chain = "Stellar"
 	}
 
-	limit := 20
-	if lStr := r.URL.Query().Get("limit"); lStr != "" {
-		if n, err := strconv.Atoi(lStr); err == nil && n > 0 && n <= 100 {
-			limit = n
-		}
+	limit, err := parseLimit(r, defaultYieldListLimit, maxYieldListLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	// Optional risk-tier filter: low|medium|high. Omitting it returns all tiers.

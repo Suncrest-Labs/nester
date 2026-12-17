@@ -28,7 +28,12 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-    title: "Nester | DApp",
+    // Every route sets its own title; the template renders it as
+    // "<Page> · Nester" so tabs and history entries are distinguishable.
+    title: {
+        default: "Nester",
+        template: "%s · Nester",
+    },
     description:
         "Decentralized savings and yield investing powered by Stellar.",
     manifest: "/manifest.webmanifest",

@@ -240,12 +240,13 @@ func TestYieldHarvestHandler_InvalidLimit(t *testing.T) {
 	srv := newYieldHarvestServer(t, userID, svc)
 	defer srv.Close()
 
-	resp, err := http.Get(srv.URL + "/api/v1/yields/harvests?limit=abc")
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("expected 400, got %d", resp.StatusCode)
+	for _, limit := range []string{"abc", "0", "101"} {
+		resp, err := http.Get(srv.URL + "/api/v1/yields/harvests?limit=" + limit)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assertInvalidLimit(t, "harvests limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
 	}
 }

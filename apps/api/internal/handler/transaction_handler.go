@@ -123,13 +123,10 @@ func (h *TransactionHandler) listTransactions(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	limit := 20
-	if raw := q.Get("limit"); raw != "" {
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit <= 0 {
-			response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("limit must be a positive integer"))
-			return
-		}
+	limit, err := parseLimit(r, defaultTransactionListLimit, maxTransactionListLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	offset := 0

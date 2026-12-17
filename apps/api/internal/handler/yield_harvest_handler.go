@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 
@@ -48,18 +47,10 @@ func (h *YieldHarvestHandler) ListHarvests(w http.ResponseWriter, r *http.Reques
 
 	q := r.URL.Query()
 
-	limit := 20
-	if raw := q.Get("limit"); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 {
-			response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("limit must be a positive integer"))
-			return
-		}
-		if v > 100 {
-			response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("limit must not exceed 100"))
-			return
-		}
-		limit = v
+	limit, err := parseLimit(r, defaultHarvestListLimit, maxHarvestListLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	// Optional vault scoping. The harvest modal asks only for the vault the

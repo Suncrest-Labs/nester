@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -199,5 +200,24 @@ func TestActivityHandler_List_RejectsUnknownType(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestActivityHandler_InvalidLimitReturnsInvalidLimit(t *testing.T) {
+	userID := uuid.New()
+	h := NewActivityHandler(&stubActivityLister{})
+	mux := http.NewServeMux()
+	h.Register(mux)
+	server := httptest.NewServer(withAuthUser(mux, userID))
+	defer server.Close()
+
+	for _, limit := range []string{"0", "abc", "101"} {
+		resp, err := http.Get(server.URL + "/api/v1/activity?limit=" + limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assertInvalidLimit(t, "activity limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
 	}
 }

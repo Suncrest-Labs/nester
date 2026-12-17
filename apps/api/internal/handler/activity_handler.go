@@ -91,6 +91,9 @@ func (h *ActivityHandler) list(w http.ResponseWriter, r *http.Request) {
 
 	params, err := listquery.ParseActivityList(r)
 	if err != nil {
+		if writeLimitError(w, err) {
+			return
+		}
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
 		return
 	}
