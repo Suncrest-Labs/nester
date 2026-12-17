@@ -371,6 +371,7 @@ function DepositModal({
     const [selectedAsset, setSelectedAsset] = useState<"USDC" | "XLM">("USDC");
     const [txState, setTxState] = useState<"idle" | "building" | "signing" | "submitting" | "success" | "error">("idle");
     const [errorMsg, setErrorMsg] = useState("");
+    const [restoreNotice, setRestoreNotice] = useState("");
     const [txHash, setTxHash] = useState("");
 
     // Reset states if vault becomes null
@@ -625,6 +626,10 @@ function DepositModal({
                                 </div>
                             </div>
 
+                            {restoreNotice && (
+                                <p className="mt-4 rounded-lg bg-amber-50 px-4 py-2.5 text-xs text-amber-800 font-medium" role="status">{restoreNotice}</p>
+                            )}
+
                             {/* Error */}
                             {txState === "error" && errorMsg && (
                                 <p className="mt-4 rounded-lg bg-red-50 px-4 py-2.5 text-xs text-red-700 font-medium" role="alert">{errorMsg}</p>
@@ -648,11 +653,18 @@ function DepositModal({
                                         }
 
                                         setTxState("building");
-                                        const { xdr } = await buildDepositTransaction({
-                                            walletAddress: address,
-                                            contractId,
-                                            amount: parsedAmount,
-                                        });
+                                        setRestoreNotice("");
+                                        const { xdr } = await buildDepositTransaction(
+                                            {
+                                                walletAddress: address,
+                                                contractId,
+                                                amount: parsedAmount,
+                                            },
+                                            {
+                                                onRestoreNeeded: () =>
+                                                    setRestoreNotice("Your position needs to be reactivated first. Please confirm the restore transaction in your wallet."),
+                                            }
+                                        );
 
                                         setTxState("signing");
                                         const signedXdr = await signTransaction(xdr);

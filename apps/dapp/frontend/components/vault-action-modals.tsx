@@ -165,6 +165,7 @@ export function DepositModal({
     const amountInput = watch("amount");
     const amount = Number(amountInput) || 0;
     const [showLargeWarning, setShowLargeWarning] = useState(false);
+    const [restoreNotice, setRestoreNotice] = useState("");
     const { prices: tokenPrices } = useTokenPrices();
 
     const depositFeeParams = useMemo(() => {
@@ -192,6 +193,7 @@ export function DepositModal({
         setError("");
         setReceipt(null);
         setShowLargeWarning(false);
+        setRestoreNotice("");
         onClose();
     };
 
@@ -201,17 +203,24 @@ export function DepositModal({
         setError("");
         setState("confirming");
         setShowLargeWarning(false);
+        setRestoreNotice("");
 
         try {
             const contractId = selectedAsset === "XLM"
                 ? (vault.contractXlmAddress || vault.contractAddress)
                 : vault.contractAddress;
 
-            const { xdr } = await buildDepositTransaction({
-                walletAddress: address,
-                contractId,
-                amount,
-            });
+            const { xdr } = await buildDepositTransaction(
+                {
+                    walletAddress: address,
+                    contractId,
+                    amount,
+                },
+                {
+                    onRestoreNeeded: () =>
+                        setRestoreNotice("Your position needs to be reactivated first. Please confirm the restore transaction in your wallet."),
+                }
+            );
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
@@ -432,6 +441,11 @@ export function DepositModal({
 
                     <div className="p-6">
                         <div className="rounded-3xl border border-border bg-white dark:bg-[#100F0F] p-5">
+                            {restoreNotice && (
+                                <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                                    {restoreNotice}
+                                </p>
+                            )}
                             <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
                                 Transaction Flow
                             </p>
@@ -617,6 +631,7 @@ export function WithdrawModal({
     const amountInput = watch("amount");
     const amount = Number(amountInput) || 0;
     const [showLargeWarning, setShowLargeWarning] = useState(false);
+    const [restoreNotice, setRestoreNotice] = useState("");
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
     const { prices: tokenPrices } = useTokenPrices();
@@ -667,6 +682,7 @@ export function WithdrawModal({
         setError("");
         setReceipt(null);
         setShowLargeWarning(false);
+        setRestoreNotice("");
         onClose();
     };
 
@@ -676,6 +692,7 @@ export function WithdrawModal({
         setError("");
         setState("confirming");
         setShowLargeWarning(false);
+        setRestoreNotice("");
 
         try {
             const vaultDef = getVaultById(position.vaultId);
@@ -683,12 +700,18 @@ export function WithdrawModal({
                 ? (vaultDef?.contractXlmAddress || vaultDef?.contractAddress || "")
                 : (vaultDef?.contractAddress || "");
 
-            const { xdr } = await buildWithdrawTransaction({
-                walletAddress: address,
-                contractId,
-                shares: quote.sharesBurned,
-                minAssetsOut: quote.netAmount,
-            });
+            const { xdr } = await buildWithdrawTransaction(
+                {
+                    walletAddress: address,
+                    contractId,
+                    shares: quote.sharesBurned,
+                    minAssetsOut: quote.netAmount,
+                },
+                {
+                    onRestoreNeeded: () =>
+                        setRestoreNotice("Your position needs to be reactivated first. Please confirm the restore transaction in your wallet."),
+                }
+            );
             const signedXdr = await signTransaction(xdr);
 
             setState("submitting");
@@ -849,6 +872,12 @@ export function WithdrawModal({
                         amount={amount}
                         xlmUsdPrice={tokenPrices.XLM}
                     />
+
+                    {restoreNotice && (
+                        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                            {restoreNotice}
+                        </p>
+                    )}
 
                     {/* Breakdown */}
                     <div className="space-y-2.5 rounded-2xl border border-border bg-white dark:bg-[#100F0F] p-4 text-sm">
