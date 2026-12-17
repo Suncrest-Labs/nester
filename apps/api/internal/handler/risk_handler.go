@@ -2,7 +2,6 @@ package handler
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
@@ -56,12 +55,10 @@ func (h *RiskHandler) getRiskHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limitStr := r.URL.Query().Get("limit")
-	limit := 20
-	if limitStr != "" {
-		if parsed, err := strconv.Atoi(limitStr); err == nil {
-			limit = parsed
-		}
+	limit, err := parseLimit(r, defaultRiskHistoryLimit, maxRiskHistoryLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 
 	history, err := h.riskService.GetHistory(r.Context(), vaultID, limit)

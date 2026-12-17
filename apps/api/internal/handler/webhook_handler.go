@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -111,8 +110,8 @@ func (h *WebhookHandler) delete(w http.ResponseWriter, r *http.Request) {
 
 // listDeliveries exposes the per-attempt delivery log to the subscription
 // owner (#836) — status, latency, response snippet per attempt, newest
-// first. ?limit caps how many rows are returned; the service layer clamps
-// it to maxWebhookDeliveriesLimit regardless of what's requested here.
+// first. ?limit caps how many rows are returned (1..maxWebhookDeliveriesLimit;
+// anything else is rejected with 400 INVALID_LIMIT).
 func (h *WebhookHandler) listDeliveries(w http.ResponseWriter, r *http.Request) {
 	userID, ok := webhookAuthenticatedUserID(w, r)
 	if !ok {
@@ -123,11 +122,10 @@ func (h *WebhookHandler) listDeliveries(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("webhook id must be a valid UUID"))
 		return
 	}
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
-		}
+	limit, err := parseLimit(r, defaultWebhookDeliveriesLimit, maxWebhookDeliveriesLimit)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 	deliveries, err := h.svc.ListDeliveries(r.Context(), userID, id, limit)
 	if err != nil {

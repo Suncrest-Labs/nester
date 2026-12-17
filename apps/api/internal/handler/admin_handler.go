@@ -487,11 +487,10 @@ func (h *AdminHandler) getBackfillRun(w http.ResponseWriter, r *http.Request) {
 // listBackfillRuns handles GET /api/v1/admin/backfill?limit=N — observability
 // (#840's "progress ... reported" requirement) across all runs, not just one.
 func (h *AdminHandler) listBackfillRuns(w http.ResponseWriter, r *http.Request) {
-	limit := defaultAdminPerPage
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
-		}
+	limit, err := parseLimit(r, defaultAdminPerPage, maxAdminPerPage)
+	if err != nil {
+		writeLimitError(w, err)
+		return
 	}
 	runs, err := h.backfillRuns.List(r.Context(), limit)
 	if err != nil {

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -186,9 +187,25 @@ func TestYieldCompareAll_InvalidLimitReturns400(t *testing.T) {
 
 	for _, limit := range []string{"0", "-1", "101", "not-a-number"} {
 		resp, _ := fetchCompareAll(t, server, "limit="+limit)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("limit=%s: status = %d, want 400", limit, resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assertInvalidLimit(t, "compare-all limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
+	}
+}
+
+// Before #1735 the list endpoint silently replaced a bad limit with 20; it
+// now rejects it exactly like compare-all does.
+func TestYieldList_InvalidLimitReturns400(t *testing.T) {
+	server := newYieldServerWithRealSvc(t)
+
+	for _, limit := range []string{"0", "-1", "101", "not-a-number"} {
+		resp, err := http.Get(server.URL + "/api/v1/yields?limit=" + limit)
+		if err != nil {
+			t.Fatal(err)
 		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assertInvalidLimit(t, "list limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
 	}
 }
 

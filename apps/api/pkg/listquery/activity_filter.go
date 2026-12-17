@@ -3,7 +3,6 @@ package listquery
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -56,16 +55,11 @@ func ParseActivityList(r *http.Request) (ActivityListParams, error) {
 		Search: strings.TrimSpace(q.Get("q")),
 	}
 
-	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 {
-			return ActivityListParams{}, fmt.Errorf("%w: limit must be a positive integer", ErrInvalidQuery)
-		}
-		if v > MaxPerPage {
-			v = MaxPerPage
-		}
-		params.Limit = v
+	limit, err := ParseLimit(q.Get("limit"), DefaultPerPage, MaxPerPage)
+	if err != nil {
+		return ActivityListParams{}, err
 	}
+	params.Limit = limit
 
 	if raw := strings.TrimSpace(q.Get("type")); raw != "" {
 		for _, part := range strings.Split(raw, ",") {
