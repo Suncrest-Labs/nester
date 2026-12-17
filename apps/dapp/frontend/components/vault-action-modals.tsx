@@ -391,6 +391,8 @@ export function DepositModal({
                                                 <input
                                                     type="text"
                                                     inputMode="decimal"
+                                                    aria-invalid={Boolean(errors.amount)}
+                                                    aria-describedby="deposit-amount-error"
                                                     value={value}
                                                     onChange={(event) => {
                                                         const next = event.target.value;
@@ -452,7 +454,7 @@ export function DepositModal({
                                             </div>
                                             <div className="flex justify-between mt-2">
                                                 {errors.amount ? (
-                                                    <span className="text-xs text-red-500 font-medium">{errors.amount.message}</span>
+                                                    <span id="deposit-amount-error" role="alert" className="text-xs text-red-500 font-medium">{errors.amount.message}</span>
                                                 ) : (
                                                     <span></span>
                                                 )}
@@ -941,6 +943,8 @@ export function WithdrawModal({
                                         <input
                                             type="text"
                                             inputMode="decimal"
+                                            aria-invalid={Boolean(errors.amount)}
+                                            aria-describedby="withdrawal-amount-error"
                                             value={value}
                                             onChange={(event) => {
                                                 const next = event.target.value;
@@ -1384,8 +1388,8 @@ export function TransferModal({
                                                     </button>
                                                 </div>
                                             </div>
-                                            {errors.amount && (
-                                                <span className="mt-2 block text-xs font-medium text-red-500">{errors.amount.message}</span>
+                                        {errors.amount && (
+                                            <span id="withdrawal-amount-error" role="alert" className="mt-2 block text-xs font-medium text-red-500">{errors.amount.message}</span>
                                             )}
                                         </>
                                     )}
