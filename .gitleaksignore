@@ -20,3 +20,11 @@
 # fixtures only.
 9a48343dfb9f86641dbdc3971ab93d353a960f2a:docs/security/ci-gates.md:generic-api-key:251
 9a48343dfb9f86641dbdc3971ab93d353a960f2a:docs/security/ci-gates.md:generic-api-key:254
+
+# The XLM/USDC snapshot includes the USDC issuer's public signer list.
+# These four "key" fields are Stellar G-addresses (Ed25519 public keys).
+# Match only the original ledger entries so future edits are still scanned.
+d429bfd57eb8922e5ed673a7cda52a18f9f6a78a:packages/contracts/tests/soroswap-replay/fixtures/xlm-usdc.json:generic-api-key:28
+d429bfd57eb8922e5ed673a7cda52a18f9f6a78a:packages/contracts/tests/soroswap-replay/fixtures/xlm-usdc.json:generic-api-key:32
+d429bfd57eb8922e5ed673a7cda52a18f9f6a78a:packages/contracts/tests/soroswap-replay/fixtures/xlm-usdc.json:generic-api-key:36
+d429bfd57eb8922e5ed673a7cda52a18f9f6a78a:packages/contracts/tests/soroswap-replay/fixtures/xlm-usdc.json:generic-api-key:40
