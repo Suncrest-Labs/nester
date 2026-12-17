@@ -51,6 +51,7 @@ import { requireContractId } from "@/lib/contracts";
 import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 import { useWallet } from "@/components/wallet-provider";
 import { useNetwork } from "@/hooks/useNetwork";
+import Decimal from "decimal.js";
 
 type ActionState = "input" | "confirming" | "submitting" | "success" | "error";
 
@@ -76,6 +77,14 @@ function formatSharePrice(price: number) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 6,
     });
+}
+
+function floorAssetAmount(amount: number, decimals = 7): string {
+    const stroops = new Decimal(amount.toString())
+        .times(new Decimal(10).pow(decimals))
+        .floor()
+        .toFixed(0);
+    return formatStroopsToDisplay(BigInt(stroops), decimals);
 }
 
 function ModalShell({
@@ -440,7 +449,7 @@ export function DepositModal({
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            onChange(balance.toFixed(2));
+                                                            onChange(floorAssetAmount(balance));
                                                             trigger("amount");
                                                             setShowLargeWarning(false);
                                                         }}
@@ -1375,7 +1384,7 @@ export function TransferModal({
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            onChange(position.currentValue.toFixed(2));
+                                                            onChange(floorAssetAmount(position.currentValue));
                                                             trigger("amount");
                                                         }}
                                                         className="rounded-full border border-border bg-white dark:bg-[#100F0F] px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15"
