@@ -21,7 +21,12 @@ on the reserves **after** the swap.
 | Swap 5 USDC | 41.6950770 XLM received |
 | Add liquidity | 5 USDC and 41.6374378 XLM used, leaving 0.0576392 XLM |
 | LP credited to the adapter | 121,802,663 raw units, matching the direct router call |
+| Position value after deposit | 9.9999999 USDC in LP plus 0.0069215 USDC in unused XLM at the pool ratio |
 | Redeem the full position | 9.9701752 USDC credited to the vault, zero LP and XLM left on the adapter |
+
+The 10.0069214 USDC estimate uses the reserve ratio before redemption.
+The payout reflects the actual swap back to USDC, including fees and price
+impact. The reported position value falls to zero after withdrawal.
 
 The test first asks for one extra LP unit. The adapter returns
 `SlippageExceeded`, the vault retains all 10 USDC and both reserves stay

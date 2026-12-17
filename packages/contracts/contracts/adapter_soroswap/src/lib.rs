@@ -25,15 +25,15 @@
 //!
 //! # Valuation
 //!
-//! LP units are valued pro-rata against pool reserves — the same arithmetic
-//! the pair uses on burn — so no spot-price oracle is involved and a
-//! single-block swing cannot skew it.
+//! The position includes the LP share and any tokens left after adding
+//! liquidity. Both are valued in underlying units at the pool's reserve
+//! ratio. Actual withdrawal proceeds also depend on swap fees and price impact.
 
 soroban_sdk::contractmeta!(key = "name", val = "AdapterSoroswap");
 soroban_sdk::contractmeta!(key = "source_repo", val = "github.com/Suncrest-Labs/nester");
 
 use nester_common::adapters::{AdapterApy, ApyConfidence, YieldAdapter};
-use nester_common::{emit_event, ContractError};
+use nester_common::{emit_event, fees::mul_div, ContractError};
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractimpl, contracttype, panic_with_error, symbol_short, token, Address, Env,
@@ -79,7 +79,7 @@ enum DataKey {
     Pair,
     /// Asset the vault deposits and expects back.
     Underlying,
-    /// The pair's other token, held only transiently.
+    /// The pair's other token. Any unused balance is swapped on withdrawal.
     Paired,
     /// Aggregate LP units held.
     Units,
@@ -240,8 +240,7 @@ impl SoroswapAdapterContract {
         );
     }
 
-    /// Underlying-denominated value of the LP position, valued pro-rata
-    /// against reserves rather than through a price oracle.
+    /// Value of the LP share and unused liquidity inputs in underlying units.
     fn position_value_internal(env: &Env) -> i128 {
         let units = units_held(env);
         if units <= 0 {
@@ -256,12 +255,26 @@ impl SoroswapAdapterContract {
             return 0;
         }
 
-        let (underlying_reserve, _) = reserves(env, &pair, &underlying);
+        let (underlying_reserve, paired_reserve) = reserves(env, &pair, &underlying);
+        // At the pool's ratio both sides of the LP share have equal value.
+        let lp_value = units * underlying_reserve * 2 / total_supply;
 
-        // Both sides are counted: the position is half underlying and half
-        // paired by value at the pool's own ratio, so valuing only the
-        // underlying leg would understate it by roughly half.
-        units * underlying_reserve * 2 / total_supply
+        // The router pulls only the amounts that fit the pool ratio. The
+        // next withdrawal sweeps the rest, even if it burns only part of the LP.
+        let me = env.current_contract_address();
+        let paired: Address = get(env, &DataKey::Paired);
+        let idle_underlying = token::Client::new(env, &underlying).balance(&me);
+        let idle_paired = token::Client::new(env, &paired).balance(&me);
+        let paired_value = if idle_paired > 0 {
+            mul_div(idle_paired, underlying_reserve, paired_reserve)
+                .unwrap_or_else(|e| panic_with_error!(env, e))
+        } else {
+            0
+        };
+        lp_value
+            .checked_add(idle_underlying)
+            .and_then(|value| value.checked_add(paired_value))
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::ArithmeticOverflow))
     }
 }
 

@@ -69,6 +69,10 @@ fn adapter_mints_and_redeems_the_position() {
             assert_eq!(asset.balance(&vault), 0);
             // The router uses only the XLM required at the post-swap ratio.
             assert_eq!(token::Client::new(env, &xlm).balance(&adapter), 576_392);
+            // USDC is token 1. The LP share is worth 99,999,999 raw USDC
+            // units and the unused XLM adds 69,215 at the pool's reserve ratio.
+            let value = || fork.invoke::<i128>(&adapter, "position_value", (vault.clone(),));
+            assert_eq!(value(), 100_069_214);
 
             let returned =
                 fork.invoke::<i128>(&adapter, "withdraw", (vault.clone(), minted, 1_i128));
@@ -77,6 +81,7 @@ fn adapter_mints_and_redeems_the_position() {
             assert_eq!(asset.balance(&vault), returned);
             assert_eq!(lp.balance(&adapter), 0);
             assert_eq!(token::Client::new(env, &xlm).balance(&adapter), 0);
+            assert_eq!(value(), 0);
         })
         .unwrap();
 }

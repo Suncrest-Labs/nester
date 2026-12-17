@@ -97,6 +97,8 @@ fn deposit_keeps_unused_underlying_when_xlm_limits_liquidity() {
     // The router pairs all 996 XLM units with 997 of the remaining 1,000 USDC units.
     assert_eq!(s.usdc.balance(&s.adapter.address), 3);
     assert_eq!(s.xlm.balance(&s.adapter.address), 0);
+    // The LP share is worth 1,993 USDC units. The other 3 are still held.
+    assert_eq!(s.adapter.position_value(&s.vault), 1_996);
 }
 
 #[test]
@@ -164,18 +166,33 @@ fn deposit_rejects_a_non_positive_amount() {
 }
 
 #[test]
-fn position_is_valued_pro_rata_against_reserves() {
-    let s = setup(1_000_000, 1_000_000);
+fn position_value_includes_unused_xlm_at_the_pool_ratio() {
+    let s = setup(1_000_000, 2_000_000);
     s.usdc_admin.mint(&s.vault, &10_000);
     s.adapter.deposit(&s.vault, &10_000, &0);
 
-    let value = s.adapter.position_value(&s.vault);
+    // The LP share is worth 9,999 USDC units. The remaining 20 XLM units
+    // are worth 10 USDC units at the post-deposit reserve ratio.
+    assert_eq!(s.xlm.balance(&s.adapter.address), 20);
+    assert_eq!(s.adapter.position_value(&s.vault), 10_009);
+}
 
-    // Valued through reserves rather than a price feed, so it lands near the
-    // deposit less swap fees and price impact — not at some oracle figure.
-    assert!(
-        value > 8_000 && value < 11_000,
-        "unexpected position value: {value}"
+#[test]
+fn partial_withdrawal_sweeps_unused_tokens_out_of_the_position() {
+    let s = setup(1_000_000, 2_000_000);
+    s.usdc_admin.mint(&s.vault, &10_000);
+    let units = s.adapter.deposit(&s.vault, &10_000, &0);
+
+    s.adapter.withdraw(&s.vault, &(units / 2), &0);
+
+    // Only the remaining LP share contributes after the withdrawal.
+    let remaining = s.pair.balance(&s.adapter.address);
+    let (usdc, _) = s.pair.get_reserves();
+    assert_eq!(remaining, units - units / 2);
+    assert_eq!(s.xlm.balance(&s.adapter.address), 0);
+    assert_eq!(
+        s.adapter.position_value(&s.vault),
+        remaining * usdc * 2 / s.pair.total_supply()
     );
 }
 
