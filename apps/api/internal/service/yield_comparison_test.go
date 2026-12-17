@@ -255,11 +255,16 @@ func TestGetYieldComparison_PropagatesFreshnessMetadata(t *testing.T) {
 	}))
 	defer ts.Close()
 
+	// Pin the TVL floor so a YIELD_MIN_TVL_USD exported in the developer's
+	// shell cannot filter out the only pool.
+	t.Setenv("YIELD_MIN_TVL_USD", "100000")
 	svc := NewYieldService(ts.URL)
-	// Force the fresh-cache entry to be immediately expired (but still within
-	// the stale-cache window) so the second call is forced to hit upstream
-	// and fall back to stale data, without waiting on a real clock.
-	svc.cacheTTL = time.Nanosecond
+	// Write the fresh-cache entry already expired (but inside the stale-cache
+	// window) so the second call must hit upstream and fall back to stale
+	// data. A 1ns TTL was not enough: on a clock that does not advance
+	// between the two calls, the entry still counted as fresh and the second
+	// call returned meta.stale=false (#1736).
+	svc.cacheTTL = -time.Second
 
 	fresh, err := svc.GetYieldComparison(context.Background(), "Stellar", 100)
 	if err != nil {
