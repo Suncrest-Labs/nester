@@ -48,6 +48,7 @@ import {
 import { cn } from "@/lib/utils";
 import { type VaultContract as VaultDefinition, type SupportedAsset, vaultContracts as vaultDefinitions, getVaultContractById as getVaultById } from "@/lib/vault-contracts";
 import { requireContractId } from "@/lib/contracts";
+import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 import { useWallet } from "@/components/wallet-provider";
 import { useNetwork } from "@/hooks/useNetwork";
 
@@ -57,6 +58,23 @@ function formatCurrency(amount: number) {
     return amount.toLocaleString("en-US", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
+    });
+}
+
+// Share counts and share prices need more precision than a 2-decimal
+// currency amount, or a MAX withdrawal's "all shares" figure would read as
+// rounded when it is exact (#1730).
+function formatShares(shares: number) {
+    return shares.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 7,
+    });
+}
+
+function formatSharePrice(price: number) {
+    return price.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6,
     });
 }
 
@@ -701,7 +719,11 @@ export function WithdrawModal({
         return result.valid ? result.stroops : null;
     }, [amountInput, position]);
 
-    const amount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
+    const typedAmount = amountStroops ? Number(formatStroopsToDisplay(amountStroops, 6)) : 0;
+    // MAX redeems the whole position by share count (#1730). The input still
+    // shows the position value, but the quote and the transaction use the exact
+    // share balance instead of a rounded asset amount.
+    const [withdrawAll, setWithdrawAll] = useState(false);
     const [showLargeWarning, setShowLargeWarning] = useState(false);
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
@@ -715,9 +737,15 @@ export function WithdrawModal({
     } | null>(null);
 
     const quote = useMemo(
-        () => (position ? getWithdrawalQuote(position.id, amount) : null),
-        [amount, getWithdrawalQuote, position]
+        () =>
+            position
+                ? getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll })
+                : null,
+        [typedAmount, withdrawAll, getWithdrawalQuote, position]
     );
+    // The asset amount being withdrawn: the full position value at the current
+    // share price for MAX, otherwise what the user typed.
+    const amount = withdrawAll ? (quote?.grossAmount ?? 0) : typedAmount;
     const quotedAt = useQuoteTimestamp(quote);
     const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
 
@@ -756,6 +784,7 @@ export function WithdrawModal({
 
     const reset = () => {
         resetForm();
+        setWithdrawAll(false);
         setState("input");
         setError("");
         setReceipt(null);
@@ -780,7 +809,7 @@ export function WithdrawModal({
             const { value: freshQuote } = await resolveFreshQuote(
                 { value: quote, fetchedAt: quotedAt.current },
                 () => {
-                    const next = getWithdrawalQuote(position.id, amount);
+                    const next = getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll });
                     if (!next) throw new Error("Unable to refresh the withdrawal quote. Please try again.");
                     return next;
                 }
@@ -800,9 +829,10 @@ export function WithdrawModal({
 
             const result = recordWithdrawal({
                 positionId: position.id,
-                grossAmount: quote.grossAmount,
+                grossAmount: freshQuote.grossAmount,
                 txHash: txReceipt.txHash,
                 isOnChain: true,
+                allShares: freshQuote.allShares,
             });
 
             if (!result) {
@@ -915,6 +945,8 @@ export function WithdrawModal({
                                             onChange={(event) => {
                                                 const next = event.target.value;
                                                 if (/^\d*\.?\d*$/.test(next)) {
+                                                    // Typing an amount leaves MAX mode.
+                                                    setWithdrawAll(false);
                                                     onChange(next);
                                                     if (isDirty) trigger("amount");
                                                     setState("input");
@@ -935,7 +967,8 @@ export function WithdrawModal({
                                             </span>
                                             <button
                                                 onClick={() => {
-                                                    onChange(position.currentValue.toFixed(2));
+                                                    onChange(maxWithdrawDisplayAmount(position.currentValue));
+                                                    setWithdrawAll(true);
                                                     trigger("amount");
                                                     setShowLargeWarning(false);
                                                 }}
@@ -947,6 +980,13 @@ export function WithdrawModal({
                                     </div>
                                     {errors.amount && (
                                         <span className="text-xs text-red-500 font-medium mt-2 block">{errors.amount.message}</span>
+                                    )}
+                                    {quote?.allShares && (
+                                        <p className="mt-2 text-xs text-muted-foreground" data-testid="withdraw-all-summary">
+                                            Withdrawing all {formatShares(quote.sharesBurned)} nVault shares. At the current
+                                            share price of {formatSharePrice(quote.sharePrice)} {position.asset ?? "USDC"}, you
+                                            will receive {formatCurrency(quote.netAmount)} {position.asset ?? "USDC"}.
+                                        </p>
                                     )}
                                 </>
                             )}
@@ -973,7 +1013,10 @@ export function WithdrawModal({
                             { label: "Early exit penalty", value: `${formatCurrency(quote ? quote.grossAmount - quote.netAmount : 0)} ${position.asset ?? "USDC"}` },
                             { label: "Net to wallet", value: `${formatCurrency(quote?.netAmount ?? 0)} ${position.asset ?? "USDC"}`, highlight: true },
                             { label: "Minimum received", value: `${formatCurrency(quote ? minReceivedUnits(quote.netAmount, slippageBps) : 0)} ${position.asset ?? "USDC"}` },
-                            { label: "Shares burned", value: formatCurrency(quote?.sharesBurned ?? 0) },
+                            { label: "Shares burned", value: quote?.allShares ? `${formatShares(quote.sharesBurned)} (all shares)` : formatCurrency(quote?.sharesBurned ?? 0) },
+                            ...(quote?.allShares
+                                ? [{ label: "Share price", value: `${formatSharePrice(quote.sharePrice)} ${position.asset ?? "USDC"} / share` }]
+                                : []),
                         ].map(({ label, value, highlight }) => (
                             <div key={label} className="flex items-center justify-between">
                                 <span className="text-muted-foreground">{label}</span>

@@ -37,6 +37,7 @@ import {
 } from "@/lib/stellar/transaction";
 import type { Vault as VaultDefinition } from "@/lib/types/vault";
 import { getVaultContractById as getVaultById } from "@/lib/vault-contracts";
+import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -175,12 +176,18 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
   const [receipt, setReceipt] = useState<(TransactionReceipt & { penaltyAmount: number; netAmount: number }) | null>(null);
   const submittingRef = useRef(false);
 
-  const amount = Number(amountInput) || 0;
+  // MAX redeems every share rather than a rounded asset amount (#1730).
+  const [withdrawAll, setWithdrawAll] = useState(false);
+  const typedAmount = Number(amountInput) || 0;
 
   const quote = useMemo(
-    () => (position ? getWithdrawalQuote(position.id, amount) : null),
-    [amount, getWithdrawalQuote, position]
+    () =>
+      position
+        ? getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll })
+        : null,
+    [typedAmount, withdrawAll, getWithdrawalQuote, position]
   );
+  const amount = withdrawAll ? (quote?.grossAmount ?? 0) : typedAmount;
   const quotedAt = useQuoteTimestamp(quote);
   const { bps: slippageBps, setBps: setSlippageBps } = useSlippage();
 
@@ -204,6 +211,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
 
   const reset = () => {
     setAmountInput("");
+    setWithdrawAll(false);
     setState("input");
     setErrorMsg("");
     setReceipt(null);
@@ -225,7 +233,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
       const { value: freshQuote } = await resolveFreshQuote(
         { value: quote, fetchedAt: quotedAt.current },
         () => {
-          const next = getWithdrawalQuote(position.id, amount);
+          const next = getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll });
           if (!next) throw new Error("Unable to refresh the withdrawal quote. Please try again.");
           return next;
         }
@@ -244,6 +252,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
         grossAmount: freshQuote.grossAmount,
         txHash: txReceipt.txHash,
         isOnChain: true,
+        allShares: freshQuote.allShares,
       });
 
       if (!result) throw new Error("Unable to record the withdrawal locally.");
@@ -355,6 +364,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                     onChange={(e) => {
                       const next = e.target.value;
                       if (/^\d*\.?\d*$/.test(next)) {
+                        setWithdrawAll(false);
                         setAmountInput(next);
                         if (state === "error") setState("input");
                       }
@@ -368,7 +378,10 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                       {position.asset ?? "USDC"}
                     </span>
                     <button
-                      onClick={() => setAmountInput(position.currentValue.toFixed(2))}
+                      onClick={() => {
+                        setAmountInput(maxWithdrawDisplayAmount(position.currentValue));
+                        setWithdrawAll(true);
+                      }}
                       disabled={state !== "input" && state !== "error"}
                       className="rounded-full border border-border bg-white dark:bg-[#100F0F] px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15 disabled:opacity-40"
                     >

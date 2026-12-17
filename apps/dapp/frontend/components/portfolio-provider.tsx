@@ -11,6 +11,11 @@ import {
 } from "react";
 
 import { vaultsApi } from "@/lib/api/vaults";
+import {
+    computeWithdrawalQuote,
+    type WithdrawalQuote,
+    type WithdrawalQuoteOptions,
+} from "@/lib/withdrawal-quote";
 import { getStoredToken } from "@/lib/api/client";
 import { useWallet } from "@/components/wallet-provider";
 import { getVaultContractById as getVaultById, type SupportedAsset } from "@/lib/vault-contracts";
@@ -112,16 +117,8 @@ interface WithdrawalInput {
     grossAmount: number;
     txHash: string;
     isOnChain?: boolean;
-}
-
-interface WithdrawalQuote {
-    grossAmount: number;
-    penaltyPct: number;
-    penaltyAmount: number;
-    netAmount: number;
-    sharesBurned: number;
-    isMatured: boolean;
-    daysRemaining: number;
+    /** Redeem the whole position by share count (MAX); grossAmount is ignored. */
+    allShares?: boolean;
 }
 
 interface PortfolioState {
@@ -129,7 +126,11 @@ interface PortfolioState {
     positions: PortfolioPosition[];
     transactions: PortfolioTransaction[];
     getAvailableBalance: (asset?: string) => number;
-    getWithdrawalQuote: (positionId: string, grossAmount: number) => WithdrawalQuote | null;
+    getWithdrawalQuote: (
+        positionId: string,
+        grossAmount: number,
+        options?: WithdrawalQuoteOptions
+    ) => WithdrawalQuote | null;
     recordDeposit: (input: DepositInput) => void;
     recordTransfer: (input: TransferInput) => void;
     recordWithdrawal: (input: WithdrawalInput) => WithdrawalQuote | null;
@@ -408,26 +409,14 @@ function PortfolioStore({
         );
     };
 
-    const getWithdrawalQuote = (positionId: string, grossAmount: number) => {
+    const getWithdrawalQuote = (
+        positionId: string,
+        requestedAmount: number,
+        options: WithdrawalQuoteOptions = {}
+    ) => {
         const position = positions.find((item) => item.id === positionId);
-        if (!position || grossAmount <= 0 || grossAmount > position.currentValue) {
-            return null;
-        }
-
-        const ratio = grossAmount / position.currentValue;
-        const sharesBurned = position.shares * ratio;
-        const penaltyPct = position.isMatured ? 0 : position.earlyWithdrawalPenaltyPct;
-        const penaltyAmount = grossAmount * (penaltyPct / 100);
-
-        return {
-            grossAmount,
-            penaltyPct,
-            penaltyAmount,
-            netAmount: grossAmount - penaltyAmount,
-            sharesBurned,
-            isMatured: position.isMatured,
-            daysRemaining: position.daysRemaining,
-        };
+        if (!position) return null;
+        return computeWithdrawalQuote(position, requestedAmount, options);
     };
 
     const recordDeposit = ({ vault, amount, txHash, isOnChain }: DepositInput) => {
@@ -554,8 +543,8 @@ function PortfolioStore({
         );
     };
 
-    const recordWithdrawal = ({ positionId, grossAmount, txHash, isOnChain }: WithdrawalInput) => {
-        const quote = getWithdrawalQuote(positionId, grossAmount);
+    const recordWithdrawal = ({ positionId, grossAmount, txHash, isOnChain, allShares }: WithdrawalInput) => {
+        const quote = getWithdrawalQuote(positionId, grossAmount, { allShares });
         if (!quote) return null;
 
         const target = positions.find((item) => item.id === positionId);
@@ -569,6 +558,9 @@ function PortfolioStore({
         setStoredPositions((current) =>
             current.flatMap((position) => {
                 if (position.id !== positionId) return [position];
+
+                // Every share was redeemed: the position is closed outright.
+                if (quote.allShares) return [];
 
                 const live = calculatePositionMetrics(position);
                 const ratio = quote.grossAmount / live.currentValue;
