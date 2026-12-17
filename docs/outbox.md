@@ -42,10 +42,11 @@ later.
    webhook delivery / notification dispatch
 ```
 
-The relay does **not** implement retry, backoff, or dead-lettering for
-delivery. It hands each row to the job queue, keyed on the row's dedupe key,
-and the queue owns everything after that. Two competing retry systems would
-eventually disagree about how many attempts a thing has had.
+The relay applies bounded retry/backoff and moves exhausted rows to the
+terminal `Dead` state. `PruneTerminal` retains dead rows for the configured
+retention period so operators can inspect failures. The job queue still owns
+delivery attempts after a row is handed over, and the row's dedupe key remains
+the idempotency boundary.
 
 ## Delivery semantics
 
