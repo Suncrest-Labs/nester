@@ -43,6 +43,10 @@ type Item struct {
 	VaultID   uuid.UUID
 	VaultName string
 	Ref       string // transaction hash / external reference, may be empty
+	// Shares and SharePrice are set only for vault deposits, withdrawals and
+	// rebalances that recorded them. Yield rows leave both nil.
+	Shares     *decimal.Decimal
+	SharePrice *decimal.Decimal
 }
 
 // ListFilter drives the unified activity feed query for a single user.

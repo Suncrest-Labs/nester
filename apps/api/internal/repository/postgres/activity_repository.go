@@ -65,7 +65,8 @@ func (r *ActivityRepository) List(ctx context.Context, userID uuid.UUID, filter 
 			SELECT vt.id, vt.user_id, vt.type AS type, vt.amount, v.currency,
 			       'completed'::text AS status, vt.created_at,
 			       vt.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
-			       COALESCE(vt.transaction_hash, '') AS ref, vt.search_vector AS search_vector
+			       COALESCE(vt.transaction_hash, '') AS ref, vt.search_vector AS search_vector,
+			       vt.shares_minted_or_burned AS shares, vt.share_price_at_time AS share_price
 			  FROM vault_transactions vt
 			  JOIN vaults v ON v.id = vt.vault_id
 			 WHERE vt.user_id = $1 AND vt.type IN ('deposit', 'withdrawal', 'rebalance')
@@ -75,12 +76,13 @@ func (r *ActivityRepository) List(ctx context.Context, userID uuid.UUID, filter 
 			SELECT yh.id, yh.user_id, 'yield_earned' AS type, yh.amount, yh.currency,
 			       'completed'::text AS status, yh.harvested_at AS created_at,
 			       yh.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
-			       COALESCE(yh.tx_hash, '') AS ref, to_tsvector('english', '') AS search_vector
+			       COALESCE(yh.tx_hash, '') AS ref, to_tsvector('english', '') AS search_vector,
+			       NULL::numeric AS shares, NULL::numeric AS share_price
 			  FROM yield_harvests yh
 			  JOIN vaults v ON v.id = yh.vault_id
 			 WHERE yh.user_id = $1
 		)
-		SELECT id, type, amount, currency, status, created_at, vault_id, vault_name, ref
+		SELECT id, type, amount, currency, status, created_at, vault_id, vault_name, ref, shares, share_price
 		FROM activity_feed
 		WHERE %s
 		ORDER BY created_at %s, id %s
@@ -201,8 +203,10 @@ func scanActivityItem(row scanner) (activity.Item, error) {
 		vaultID   string
 		vaultName string
 		ref       string
+		shares    sql.NullString
+		sharePx   sql.NullString
 	)
-	if err := row.Scan(&id, &itemType, &amount, &currency, &status, &createdAt, &vaultID, &vaultName, &ref); err != nil {
+	if err := row.Scan(&id, &itemType, &amount, &currency, &status, &createdAt, &vaultID, &vaultName, &ref, &shares, &sharePx); err != nil {
 		return activity.Item{}, err
 	}
 	amt, err := decimal.NewFromString(amount)
@@ -218,14 +222,30 @@ func scanActivityItem(row scanner) (activity.Item, error) {
 		return activity.Item{}, err
 	}
 	return activity.Item{
-		ID:        parsedID,
-		Type:      activity.EventType(itemType),
-		Amount:    amt,
-		Currency:  currency,
-		Status:    activity.Status(status),
-		CreatedAt: createdAt.UTC(),
-		VaultID:   parsedVaultID,
-		VaultName: vaultName,
-		Ref:       ref,
+		ID:         parsedID,
+		Type:       activity.EventType(itemType),
+		Amount:     amt,
+		Currency:   currency,
+		Status:     activity.Status(status),
+		CreatedAt:  createdAt.UTC(),
+		VaultID:    parsedVaultID,
+		VaultName:  vaultName,
+		Ref:        ref,
+		Shares:     parseOptionalDecimal(shares),
+		SharePrice: parseOptionalDecimal(sharePx),
 	}, nil
+}
+
+// parseOptionalDecimal turns a nullable SQL numeric into a decimal pointer.
+// A NULL or unparseable value is nil, so a bad stored number cannot fail the
+// whole activity page.
+func parseOptionalDecimal(v sql.NullString) *decimal.Decimal {
+	if !v.Valid {
+		return nil
+	}
+	d, err := decimal.NewFromString(v.String)
+	if err != nil {
+		return nil
+	}
+	return &d
 }
