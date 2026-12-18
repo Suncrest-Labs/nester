@@ -54,6 +54,7 @@ import (
 	performancesvc "github.com/suncrestlabs/nester/apps/api/internal/service/performance"
 	tvlsvc "github.com/suncrestlabs/nester/apps/api/internal/service/tvl"
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
+	"github.com/suncrestlabs/nester/apps/api/internal/alerts/adminevents"
 	stellarpkg "github.com/suncrestlabs/nester/apps/api/internal/stellar"
 	"github.com/suncrestlabs/nester/apps/api/internal/telemetry"
 	"github.com/suncrestlabs/nester/apps/api/internal/valuation"
@@ -2084,12 +2085,20 @@ func run() error {
 	// its own position against the network tip on every tick and publishes it
 	// to the freshness tracker, which the metrics collector and the API
 	// freshness headers both read.
-	stellarpkg.StartEventIndexer(shutdownCtx, baseLogger, db, systemStateRepository, stellarpkg.IndexerOptions{
+	// Admin and config events page a human at once, without a threshold
+	// (nester#1548). Planned changes can be acknowledged for a short window.
+	adminEventAlerts := adminevents.NewDispatcher(
+		adminevents.LogNotifier{Logger: baseLogger},
+		adminevents.NewSuppressions(nil),
+		baseLogger,
+	)
+		stellarpkg.StartEventIndexer(shutdownCtx, baseLogger, db, systemStateRepository, stellarpkg.IndexerOptions{
 		RPCURL:          cfg.Stellar().RPCURL(),
 		HTTPClient:      chainBreakers.client(appMetrics, stellarpkg.IndexerRequestTimeout, metrics.UpstreamSorobanRPC),
 		RPCOptions:      sorobanRPCOptions,
-		Recorder:        indexerFreshness,
-		DepositObserver: savingsGamificationSvc,
+		Recorder:           indexerFreshness,
+		DepositObserver:    savingsGamificationSvc,
+		AdminEventObserver: adminEventAlerts,
 	}, &workers)
 
 	// The metrics endpoint runs on its own listener so it is never reachable
