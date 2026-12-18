@@ -18,6 +18,7 @@ import {
   type PortfolioPosition,
 } from "@/components/portfolio-provider";
 import { useWallet } from "@/components/wallet-provider";
+import { AmountText } from "@/components/ui/amount-text";
 import { vaultsApi } from "@/lib/api/vaults";
 import { cn } from "@/lib/utils";
 import { useOfflineStatus } from "@/hooks/useOfflineStatus";
@@ -29,12 +30,10 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
 import {
   executeVaultWithdraw,
-  UserRejectedError,
-  TransactionFailedError,
-  TransactionTimeoutError,
   truncateTxHash,
   type TransactionReceipt,
 } from "@/lib/stellar/transaction";
+import { formatTransactionError } from "@/lib/stellar/errorMessages";
 import type { Vault as VaultDefinition } from "@/lib/types/vault";
 import { getVaultContractById as getVaultById } from "@/lib/vault-contracts";
 import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
@@ -47,20 +46,6 @@ type ActionState = "input" | "building" | "signing" | "submitting" | "pending" |
 
 function formatCurrency(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function humanizeError(err: unknown): string {
-  if (err instanceof UserRejectedError) {
-    return "You cancelled the transaction in your wallet. No funds were moved.";
-  }
-  if (err instanceof TransactionFailedError) {
-    return `Transaction failed on-chain: ${err.reason}`;
-  }
-  if (err instanceof TransactionTimeoutError) {
-    return "Transaction timed out. Check Stellar Explorer for the current status, then retry if needed.";
-  }
-  if (err instanceof Error) return err.message;
-  return "An unexpected error occurred. Please try again.";
 }
 
 // ── ModalShell ────────────────────────────────────────────────────────────────
@@ -108,9 +93,9 @@ function ModalShell({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
               transition={{ duration: 0.2 }}
-              className="w-full max-w-2xl overflow-hidden rounded-[28px] border border-white/10 bg-[#fafafa] shadow-2xl"
+              className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain rounded-[28px] border border-white/10 bg-[#fafafa] shadow-2xl"
             >
-              <div className="flex items-start justify-between border-b border-border px-6 py-5">
+              <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-[#fafafa] px-4 py-4 sm:px-6 sm:py-5">
                 <div>
                   <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
                     Vault Action
@@ -281,7 +266,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
       setState("success");
       refreshBalances();
     } catch (err) {
-      setErrorMsg(humanizeError(err));
+      setErrorMsg(formatTransactionError(err));
       setState("error");
     } finally {
       submittingRef.current = false;
@@ -412,11 +397,12 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                   { label: "Minimum received", value: `${formatCurrency(quote ? minReceivedUnits(quote.netAmount, slippageBps) : 0)} ${position.asset ?? "USDC"}` },
                   { label: "Shares burned", value: formatCurrency(quote?.sharesBurned ?? 0) },
                 ].map(({ label, value, highlight }) => (
-                  <div key={label} className="flex items-center justify-between">
-                    <span className="text-muted-foreground">{label}</span>
-                    <span className={cn("font-medium", highlight ? "text-emerald-600" : "text-foreground")}>
-                      {value}
-                    </span>
+                  <div key={label} className="flex items-center justify-between gap-3">
+                    <span className="shrink-0 text-muted-foreground">{label}</span>
+                    <AmountText
+                      value={value}
+                      className={cn("text-right font-medium", highlight ? "text-emerald-600" : "text-foreground")}
+                    />
                   </div>
                 ))}
               </div>
@@ -531,7 +517,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
               )}
 
               {/* Actions */}
-              <div className="mt-5 flex gap-3">
+              <div className="sticky bottom-0 z-10 mt-5 flex gap-3 bg-[#fafafa] py-3">
                 <button
                   onClick={reset}
                   disabled={state === "signing" || state === "submitting" || state === "pending"}

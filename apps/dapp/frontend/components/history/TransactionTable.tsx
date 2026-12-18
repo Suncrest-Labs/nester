@@ -4,6 +4,7 @@ import React from 'react';
 import { Download, FileText, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SkeletonTable, LoadingRegion } from '@/components/ui/skeleton/skeleton';
+import { CopyButton } from '@/components/ui/copy-button';
 
 export interface Transaction {
   id: string;
@@ -92,15 +93,18 @@ const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExp
               <td className="px-4 py-2">{renderStatus(tx.status)}</td>
               <td className="px-4 py-2">
                 {tx.txHash ? (
-                  <a
-                    href={`https://stellar.expert/explorer/public/tx/${tx.txHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center text-blue-600 hover:underline"
-                    title="View on Stellar Explorer"
-                  >
-                    <FileText className="h-4 w-4" />
-                  </a>
+                  <div className="inline-flex items-center gap-1">
+                    <a
+                      href={`https://stellar.expert/explorer/public/tx/${tx.txHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center text-blue-600 hover:underline"
+                      title="View on Stellar Explorer"
+                    >
+                      <FileText className="h-4 w-4" />
+                    </a>
+                    <CopyButton value={tx.txHash} label="Copy transaction hash" />
+                  </div>
                 ) : (
                   <span className="text-gray-400">—</span>
                 )}
