@@ -29,12 +29,10 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
 import {
   executeVaultWithdraw,
-  UserRejectedError,
-  TransactionFailedError,
-  TransactionTimeoutError,
   truncateTxHash,
   type TransactionReceipt,
 } from "@/lib/stellar/transaction";
+import { formatTransactionError } from "@/lib/stellar/errorMessages";
 import type { Vault as VaultDefinition } from "@/lib/types/vault";
 import { getVaultContractById as getVaultById } from "@/lib/vault-contracts";
 import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
@@ -47,20 +45,6 @@ type ActionState = "input" | "building" | "signing" | "submitting" | "pending" |
 
 function formatCurrency(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function humanizeError(err: unknown): string {
-  if (err instanceof UserRejectedError) {
-    return "You cancelled the transaction in your wallet. No funds were moved.";
-  }
-  if (err instanceof TransactionFailedError) {
-    return `Transaction failed on-chain: ${err.reason}`;
-  }
-  if (err instanceof TransactionTimeoutError) {
-    return "Transaction timed out. Check Stellar Explorer for the current status, then retry if needed.";
-  }
-  if (err instanceof Error) return err.message;
-  return "An unexpected error occurred. Please try again.";
 }
 
 // ── ModalShell ────────────────────────────────────────────────────────────────
@@ -281,7 +265,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
       setState("success");
       refreshBalances();
     } catch (err) {
-      setErrorMsg(humanizeError(err));
+      setErrorMsg(formatTransactionError(err));
       setState("error");
     } finally {
       submittingRef.current = false;
