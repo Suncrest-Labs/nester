@@ -57,6 +57,11 @@ type EventPoller struct {
 	// transaction commits. Nil disables the notification with no other
 	// behaviour change.
 	DepositObserver DepositObserver
+
+	// AdminEventObserver, if set, is notified after an admin-type event's
+	// transaction commits. Nil disables the notification with no other
+	// behaviour change.
+	AdminEventObserver AdminEventObserver
 }
 
 // PollEvents runs a single poll: resolve the cursor, fetch events, apply each
@@ -128,6 +133,7 @@ func (p *EventPoller) PollEvents(ctx context.Context) (int, error) {
 			// transaction: a slow or failing observer must not be able to roll
 			// back a balance write.
 			notifyDepositObserver(ctx, p.DB, p.Logger, p.DepositObserver, event)
+			notifyAdminEventObserver(ctx, p.Logger, p.AdminEventObserver, event)
 		}
 	}
 

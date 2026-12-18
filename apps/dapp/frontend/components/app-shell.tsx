@@ -28,6 +28,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { SiteFooter } from "@/components/site-footer";
 import { NotificationBell } from "@/components/notification-bell";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { WalletNetworkBanner } from "@/components/wallet-network-banner";
 
 // ── Nav items ────────────────────────────────────────────────────────────────
 
@@ -281,6 +282,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex min-h-screen flex-col lg:ml-[240px]">
                 <TopBar bannerOffset={bannerOffset} />
                 <main className="mx-auto w-full max-w-[1120px] flex-1 px-8 pt-10 pb-8 lg:px-16 lg:pt-14 lg:pb-12">
+                    <WalletNetworkBanner />
                     {children}
                 </main>
                 <SiteFooter />
