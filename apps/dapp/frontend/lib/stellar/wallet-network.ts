@@ -45,3 +45,46 @@ export async function readWalletIsTestnet(): Promise<boolean | null> {
     return null;
   }
 }
+
+/**
+ * The passphrase the connected wallet reports, or null when it cannot be read
+ * (no wallet, a module without `getNetwork`, or a refused call). Null is
+ * unknown, never a mismatch: see isWalletNetworkMismatch.
+ */
+export async function readWalletPassphrase(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const { StellarWalletsKit } = await import("@creit.tech/stellar-wallets-kit");
+    const walletModule = StellarWalletsKit.selectedModule;
+    if (!walletModule) return null;
+    const getNetwork = (
+      walletModule as unknown as {
+        getNetwork?: () => Promise<{ networkPassphrase?: string }>;
+      }
+    ).getNetwork;
+    if (typeof getNetwork !== "function") return null;
+    const net = await getNetwork.call(walletModule);
+    return net?.networkPassphrase || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True only when the wallet definitely reports a different network than the
+ * app. An unknown wallet network is not a mismatch, so a user whose wallet
+ * cannot say which network it is on is not blocked from the app.
+ */
+export function isWalletNetworkMismatch(
+  walletPassphrase: string | null | undefined,
+  appPassphrase: string,
+): boolean {
+  if (!walletPassphrase || !appPassphrase) return false;
+  return walletPassphrase !== appPassphrase;
+}
+
+/** Human name for a passphrase, for the banner text. */
+export function networkNameForPassphrase(passphrase: string): string {
+  const match = Object.values(NETWORKS).find((n) => n.networkPassphrase === passphrase);
+  return match ? match.name : "a different network";
+}

@@ -11,6 +11,7 @@ import {
 import { getInstallUrl } from "@/lib/wallet-install-urls";
 import { config } from "@/lib/config";
 import { useNetwork } from "@/hooks/useNetwork";
+import { isWalletNetworkMismatch, readWalletPassphrase } from "@/lib/stellar/wallet-network";
 
 export interface WalletInfo {
     id: string;
@@ -36,6 +37,12 @@ interface WalletState {
     selectedWalletId: string | null;
     connect: (walletId: string) => Promise<void>;
     disconnect: () => void;
+    /** Passphrase the wallet reports, or null when unknown. */
+    walletPassphrase: string | null;
+    /** True when the wallet definitely reports a different network than the app. */
+    networkMismatch: boolean;
+    /** Re-read the wallet's network, for example after the user switched it. */
+    recheckWalletNetwork: () => void;
 }
 
 const WalletContext = createContext<WalletState>({
@@ -48,6 +55,9 @@ const WalletContext = createContext<WalletState>({
     selectedWalletId: null,
     connect: async () => { },
     disconnect: () => { },
+    walletPassphrase: null,
+    networkMismatch: false,
+    recheckWalletNetwork: () => { },
 });
 
 export function useWallet() {
@@ -78,6 +88,35 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         null
     );
     const [kitReady, setKitReady] = useState(false);
+    const [walletPassphrase, setWalletPassphrase] = useState<string | null>(null);
+    const [networkCheckTick, setNetworkCheckTick] = useState(0);
+    const recheckWalletNetwork = useCallback(() => setNetworkCheckTick((t) => t + 1), []);
+
+    // Read the wallet's network on connect, when the app network changes, and
+    // when the tab regains focus (the user may have switched networks in the
+    // extension meanwhile). Unknown results leave the flag off.
+    useEffect(() => {
+        if (!address) {
+            setWalletPassphrase(null);
+            return;
+        }
+        let cancelled = false;
+        readWalletPassphrase().then((passphrase) => {
+            if (!cancelled) setWalletPassphrase(passphrase);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [address, currentNetwork.networkPassphrase, networkCheckTick]);
+
+    useEffect(() => {
+        if (!address) return;
+        const onFocus = () => recheckWalletNetwork();
+        window.addEventListener("focus", onFocus);
+        return () => window.removeEventListener("focus", onFocus);
+    }, [address, recheckWalletNetwork]);
+
+    const networkMismatch = isWalletNetworkMismatch(walletPassphrase, currentNetwork.networkPassphrase);
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -238,6 +277,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
                 selectedWalletId,
                 connect,
                 disconnect,
+                walletPassphrase,
+                networkMismatch,
+                recheckWalletNetwork,
             }}
         >
             {children}
