@@ -52,6 +52,10 @@ type activityItemDTO struct {
 	Asset     string          `json:"asset"`
 	Status    string          `json:"status"`
 	TxHash    string          `json:"txHash,omitempty"`
+	// Shares and SharePrice are omitted for rows that did not record them
+	// (yield earned, and older deposits).
+	Shares     *decimal.Decimal `json:"shares,omitempty"`
+	SharePrice *decimal.Decimal `json:"sharePrice,omitempty"`
 }
 
 // activityListResponse is a deliberate, documented exception to the shared
@@ -130,14 +134,16 @@ func (h *ActivityHandler) list(w http.ResponseWriter, r *http.Request) {
 			statusLabel = string(it.Status)
 		}
 		dtos[i] = activityItemDTO{
-			ID:        it.ID.String(),
-			Timestamp: it.CreatedAt.UTC().Format(time.RFC3339),
-			Type:      typeLabel,
-			VaultName: it.VaultName,
-			Amount:    it.Amount,
-			Asset:     it.Currency,
-			Status:    statusLabel,
-			TxHash:    it.Ref,
+			ID:         it.ID.String(),
+			Timestamp:  it.CreatedAt.UTC().Format(time.RFC3339),
+			Type:       typeLabel,
+			VaultName:  it.VaultName,
+			Amount:     it.Amount,
+			Asset:      it.Currency,
+			Status:     statusLabel,
+			TxHash:     it.Ref,
+			Shares:     it.Shares,
+			SharePrice: it.SharePrice,
 		}
 	}
 

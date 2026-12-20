@@ -179,7 +179,7 @@ function getVaultMeta(vault: VaultDefinition) {
  * - Missing Freighter → install prompt
  */
 export function DepositModal({ open, onClose, vault }: DepositModalProps) {
-  const { address } = useWallet();
+  const { address, networkMismatch } = useWallet();
   const { getAvailableBalance, recordPendingDeposit, confirmPendingDeposit, failPendingDeposit, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
 
@@ -715,7 +715,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                     : handleDeposit
                 }
                 disabled={
-                  state === "building" ||
+                  networkMismatch || state === "building" ||
                   state === "signing" ||
                   state === "submitting" ||
                   state === "pending" ||

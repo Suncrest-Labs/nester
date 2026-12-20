@@ -15,6 +15,10 @@ export interface Transaction {
   asset: string;
   status: 'Confirmed' | 'Pending' | 'Failed';
   txHash?: string;
+  /** Shares minted or burned, as an exact decimal string. Absent for yield rows. */
+  shares?: string;
+  /** Share price at the time of the transaction, exact decimal string. */
+  sharePrice?: string;
 }
 
 interface Props {

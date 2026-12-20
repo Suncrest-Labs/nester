@@ -40,3 +40,19 @@ export function formatDate(
     const date = value instanceof Date ? value : new Date(value);
     return new Intl.DateTimeFormat(resolveTag(locale), options).format(date);
 }
+
+/**
+ * USDC in summaries: always 2 decimals, so totals read the same on every
+ * screen (nester #1772).
+ */
+export function formatUsdcSummary(value: number | string, locale: Locale = "en"): string {
+    return formatNumber(Number(value), locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/**
+ * USDC in details (activity rows, modals): 2 to 7 decimals, the precision
+ * the ledger stores. Trailing zeros beyond 2 are dropped.
+ */
+export function formatUsdcDetail(value: number | string, locale: Locale = "en"): string {
+    return formatNumber(Number(value), locale, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+}

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import FilterBar, { FilterState } from "@/components/history/FilterBar";
 import TransactionTable from "@/components/history/TransactionTable";
-import { exportCsv } from "@/lib/export/csv";
+import { exportActivityCsv, type ActivityExportRow } from "@/lib/export/csv";
 import { exportPdf } from "@/lib/export/pdf";
 import { useWallet } from "@/components/wallet-provider";
 import { useAuth } from "@/components/auth-provider";
@@ -29,6 +29,8 @@ interface Transaction {
   asset: string;
   status: "Confirmed" | "Pending" | "Failed";
   txHash?: string;
+  shares?: string;
+  sharePrice?: string;
 }
 
 export default function HistoryPage() {
@@ -121,6 +123,17 @@ export default function HistoryPage() {
     return { totalDeposited, totalWithdrawn, totalYield };
   }, [transactions]);
 
+  // Exact API amounts, not the 2dp display string, so records reconcile.
+  const toExportRows = (txs: typeof filteredTransactions): ActivityExportRow[] =>
+    txs.map((tx) => ({
+      date: tx.timestamp,
+      type: tx.type,
+      usdcAmount: tx.amount,
+      shares: tx.shares,
+      sharePrice: tx.sharePrice,
+      txHash: tx.txHash,
+    }));
+
   const toExportTx = (txs: typeof filteredTransactions) =>
     txs.map((tx) => ({
       date: tx.timestamp,
@@ -132,7 +145,7 @@ export default function HistoryPage() {
     }));
 
   const handleCsvExport = () => {
-    exportCsv(toExportTx(filteredTransactions), "transactions.csv");
+    exportActivityCsv(toExportRows(filteredTransactions), "nester-activity.csv");
   };
   const handlePdfExport = () => {
     exportPdf({

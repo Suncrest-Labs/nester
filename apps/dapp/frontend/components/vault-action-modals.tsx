@@ -159,7 +159,7 @@ export function DepositModal({
     vault: VaultDefinition | null;
 }) {
     const { currentNetwork } = useNetwork();
-    const { address } = useWallet();
+    const { address, networkMismatch } = useWallet();
     const { getAvailableBalance, recordDeposit } = usePortfolio();
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
@@ -672,7 +672,7 @@ export function DepositModal({
                                 {state !== "success" && (
                                     <button
                                         onClick={handleDeposit}
-                                        disabled={!canSubmit || state === "confirming" || state === "submitting"}
+                                        disabled={networkMismatch || !canSubmit || state === "confirming" || state === "submitting"}
                                         className="flex-1 rounded-full bg-brand-dark px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                                     >
                                         {state === "confirming" && (
@@ -709,7 +709,7 @@ export function WithdrawModal({
     onClose: () => void;
     position: PortfolioPosition | null;
 }) {
-    const { address } = useWallet();
+    const { address, networkMismatch } = useWallet();
     const { getWithdrawalQuote, recordWithdrawal } = usePortfolio();
 
     const formSchema = useMemo(() => z.object({
@@ -1116,7 +1116,7 @@ export function WithdrawModal({
                         {state !== "success" && (
                             <button
                                 onClick={handleWithdraw}
-                                disabled={!canSubmit || state === "confirming" || state === "submitting"}
+                                disabled={networkMismatch || !canSubmit || state === "confirming" || state === "submitting"}
                                 className="flex-1 rounded-full bg-[#0a0a0a] px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                             >
                                 {state === "confirming" && (

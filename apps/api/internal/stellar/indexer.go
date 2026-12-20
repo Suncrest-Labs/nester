@@ -74,6 +74,10 @@ type IndexerOptions struct {
 	// DepositObserver, if set, is notified after a deposit event's
 	// transaction commits. See EventPoller.DepositObserver.
 	DepositObserver DepositObserver
+
+	// AdminEventObserver, if set, is notified of admin-type events after
+	// they commit. See EventPoller.AdminEventObserver.
+	AdminEventObserver AdminEventObserver
 }
 
 // StartEventIndexer launches the long-running event indexer.
@@ -104,7 +108,8 @@ func StartEventIndexer(ctx context.Context, logger *slog.Logger, db *sql.DB, sys
 		SysRepo:         sysRepo,
 		Fetcher:         NewRPCEventFetcherWithOptions(httpClient, opts.RPCURL, opts.RPCOptions),
 		Logger:          logger,
-		DepositObserver: opts.DepositObserver,
+		DepositObserver:    opts.DepositObserver,
+		AdminEventObserver: opts.AdminEventObserver,
 	}
 
 	if wg != nil {
@@ -216,6 +221,9 @@ type indexedEvent struct {
 	ContractID string
 	EventType  string
 	Ledger     uint64
+	// Topics is the full topic list. Index 0 is the event symbol. Admin
+	// events carry the acting address in a later topic (nester#1548).
+	Topics     []any
 	Data       map[string]any
 	// TxHash is the Stellar transaction that emitted the event. It is the
 	// shared idempotency key between the indexer and the API write path: both
@@ -814,6 +822,7 @@ func fetchSorobanEvents(
 			ContractID:     raw.ContractID,
 			EventType:      eventType,
 			Ledger:         raw.Ledger,
+			Topics:         raw.Topic,
 			Data:           raw.Value,
 			TxHash:         raw.TxHash,
 			LedgerClosedAt: closedAt,
@@ -887,6 +896,10 @@ type EventSyncer struct {
 	// DepositObserver, if set, is notified after a deposit event's
 	// transaction commits. See EventPoller.DepositObserver.
 	DepositObserver DepositObserver
+
+	// AdminEventObserver, if set, is notified of admin-type events after
+	// their transaction commits.
+	AdminEventObserver AdminEventObserver
 }
 
 func (s *EventSyncer) SyncEvents(ctx context.Context) (int, error) {
@@ -919,6 +932,7 @@ func (s *EventSyncer) SyncEvents(ctx context.Context) (int, error) {
 		if ok {
 			processed++
 			notifyDepositObserver(ctx, s.DB, s.Logger, s.DepositObserver, event)
+			notifyAdminEventObserver(ctx, s.Logger, s.AdminEventObserver, event)
 		}
 	}
 

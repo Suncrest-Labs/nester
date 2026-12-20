@@ -151,7 +151,7 @@ interface WithdrawModalProps {
  * 6. Receipt with explorer link
  */
 export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
-  const { address } = useWallet();
+  const { address, networkMismatch } = useWallet();
   const { getWithdrawalQuote, recordWithdrawal, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
 
@@ -530,7 +530,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
                   <button
                     onClick={state === "error" ? () => { setState("input"); setErrorMsg(""); } : handleWithdraw}
                     disabled={
-                      state === "building" ||
+                      networkMismatch || state === "building" ||
                       state === "signing" ||
                       state === "submitting" ||
                       state === "pending" ||
