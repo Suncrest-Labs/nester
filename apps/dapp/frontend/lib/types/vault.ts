@@ -44,6 +44,7 @@ export interface Vault {
   currentBalance?: number;
   yieldEarned?: number;
   feesPaid?: number;
+  depositCap?: number; // soft capacity limit in USDC
 }
 
 // Keep RiskTier as alias for backward compat during transition
