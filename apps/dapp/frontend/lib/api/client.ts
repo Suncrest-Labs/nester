@@ -41,7 +41,7 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code: string,
-    message: string
+    message: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -87,7 +87,11 @@ async function performRefresh(): Promise<{ access_token: string }> {
   } catch {
     // Network failure — the refresh token was never actually rejected, so
     // don't tear down the session over a transient connectivity blip.
-    throw new ApiError(0, "NETWORK_ERROR", "Could not reach the server to refresh the session");
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      "Could not reach the server to refresh the session",
+    );
   }
 
   setLastRequestId(res.headers.get("X-Request-ID"));
@@ -109,7 +113,7 @@ async function performRefresh(): Promise<{ access_token: string }> {
     throw new ApiError(
       res.status,
       json?.error?.code ?? "SESSION_EXPIRED",
-      json?.error?.message ?? "Session expired, please sign in again"
+      json?.error?.message ?? "Session expired, please sign in again",
     );
   }
 
@@ -121,7 +125,7 @@ async function performRefresh(): Promise<{ access_token: string }> {
     throw new ApiError(
       res.status,
       json?.error?.code ?? "REFRESH_UNAVAILABLE",
-      json?.error?.message ?? "Could not refresh the session, please try again"
+      json?.error?.message ?? "Could not refresh the session, please try again",
     );
   }
 
@@ -131,14 +135,14 @@ async function performRefresh(): Promise<{ access_token: string }> {
 
 export async function apiRequest<T>(
   path: string,
-  init?: RequestInit
+  init?: RequestInit,
 ): Promise<T> {
   return apiFetch<T>(path, init);
 }
 
 async function apiFetch<T>(
   path: string,
-  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean }
+  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean },
 ): Promise<T> {
   const headers: Record<string, string> = {
     // Omit Content-Type for FormData bodies (e.g. KYC document uploads) so
@@ -177,7 +181,11 @@ async function apiFetch<T>(
     } catch (refreshErr) {
       throw refreshErr instanceof ApiError
         ? refreshErr
-        : new ApiError(401, "SESSION_EXPIRED", "Session expired, please sign in again");
+        : new ApiError(
+            401,
+            "SESSION_EXPIRED",
+            "Session expired, please sign in again",
+          );
     }
     return apiFetch<T>(path, { ...init, _isRetry: true });
   }
@@ -194,7 +202,7 @@ async function apiFetch<T>(
         throw new ApiError(
           res.status,
           "INVALID_RESPONSE",
-          `API returned a non-JSON response`
+          `API returned a non-JSON response`,
         );
       }
     }
@@ -205,7 +213,7 @@ async function apiFetch<T>(
       res.status,
       json?.error?.code ?? "UNKNOWN",
       json?.error?.message ??
-        `API error ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`
+        `API error ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`,
     );
   }
 
@@ -213,7 +221,7 @@ async function apiFetch<T>(
     throw new ApiError(
       res.status,
       json?.error?.code ?? "UNKNOWN",
-      json?.error?.message ?? `API error ${res.status}`
+      json?.error?.message ?? `API error ${res.status}`,
     );
   }
 
@@ -232,6 +240,7 @@ export interface ApiVault {
   status: "active" | "paused" | "closed";
   yield_earned: string;
   fees_paid: string;
+  soft_capacity?: string;
   last_synced_at?: string;
   allocations?: ApiAllocation[];
   created_at: string;
@@ -340,7 +349,10 @@ export const api = {
 
     logout: () => apiFetch<void>("/auth/logout", { method: "POST" }),
 
-    logoutAll: () => apiFetch<{ revoked_count: number }>("/auth/logout-all", { method: "POST" }),
+    logoutAll: () =>
+      apiFetch<{ revoked_count: number }>("/auth/logout-all", {
+        method: "POST",
+      }),
 
     listSessions: () => apiFetch<{ sessions: SessionView[] }>("/auth/sessions"),
 
@@ -353,13 +365,15 @@ export const api = {
     getByWallet: (address: string) =>
       apiFetch<ApiUser>(`/users/wallet/${address}`),
 
-    getById: (id: string) =>
-      apiFetch<ApiUser>(`/users/${id}`),
+    getById: (id: string) => apiFetch<ApiUser>(`/users/${id}`),
 
     register: (walletAddress: string, displayName: string) =>
       apiFetch<ApiUser>("/users", {
         method: "POST",
-        body: JSON.stringify({ wallet_address: walletAddress, display_name: displayName }),
+        body: JSON.stringify({
+          wallet_address: walletAddress,
+          display_name: displayName,
+        }),
         skipAuth: true,
       }),
   },
@@ -369,8 +383,7 @@ export const api = {
     list: (userId?: string) =>
       apiFetch<ApiVault[]>(userId ? `/vaults?userId=${userId}` : "/vaults"),
 
-    getById: (vaultId: string) =>
-      apiFetch<ApiVault>(`/vaults/${vaultId}`),
+    getById: (vaultId: string) => apiFetch<ApiVault>(`/vaults/${vaultId}`),
 
     getAllocations: (vaultId: string) =>
       apiFetch<ApiAllocation[]>(`/vaults/${vaultId}/allocations`),
@@ -389,11 +402,10 @@ export const api = {
 
     getHistory: (vaultId: string, period = "30d") =>
       apiFetch<ApiPerformanceSnapshot[]>(
-        `/vaults/${vaultId}/performance/history?period=${period}`
+        `/vaults/${vaultId}/performance/history?period=${period}`,
       ),
 
     getApy: (vaultId: string) =>
       apiFetch<Record<string, number>>(`/vaults/${vaultId}/performance/apy`),
   },
-
 };
