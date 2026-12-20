@@ -31,13 +31,12 @@ import {
   executeVaultDeposit,
   assertWalletOnDappNetwork,
   resolveDepositMinSharesOut,
-  UserRejectedError,
-  TransactionFailedError,
-  TransactionTimeoutError,
   truncateTxHash,
   type TransactionReceipt,
   type TxProgress,
 } from "@/lib/stellar/transaction";
+import { formatTransactionError } from "@/lib/stellar/errorMessages";
+import { AmountText } from "@/components/ui/amount-text";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -57,22 +56,6 @@ function formatCurrency(amount: number) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
-
-function humanizeError(err: unknown): string {
-  if (err instanceof UserRejectedError) {
-    return "You cancelled the transaction in your wallet. No funds were moved.";
-  }
-  if (err instanceof TransactionFailedError) {
-    return `Transaction failed on-chain: ${err.reason}`;
-  }
-  if (err instanceof TransactionTimeoutError) {
-    return "Transaction timed out. Check Stellar Explorer for the current status.";
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return "An unexpected error occurred. Please try again.";
 }
 
 function formatSharePrice(price: number) {
@@ -127,9 +110,9 @@ function ModalShell({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
               transition={{ duration: 0.2 }}
-              className="w-full max-w-2xl overflow-hidden rounded-[28px] border border-white/10 bg-[#fafafa] shadow-2xl"
+              className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain rounded-[28px] border border-white/10 bg-[#fafafa] shadow-2xl"
             >
-              <div className="flex items-start justify-between border-b border-border px-6 py-5">
+              <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-[#fafafa] px-4 py-4 sm:px-6 sm:py-5">
                 <div>
                   <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
                     Vault Action
@@ -259,7 +242,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
       await addUsdcTrustline({ horizonUrl, networkPassphrase, address });
       refreshPreflight();
     } catch (err) {
-      setTrustlineError(humanizeError(err));
+      setTrustlineError(formatTransactionError(err));
     } finally {
       setAddingTrustline(false);
     }
@@ -396,7 +379,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
       // Without this the pending row is orphaned and persists to
       // localStorage as "Pending" forever.
       failPendingDeposit(pendingTxId);
-      setErrorMsg(humanizeError(err));
+      setErrorMsg(formatTransactionError(err));
       setState("error");
     } finally {
       submittingRef.current = false;
@@ -590,10 +573,10 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                 ].map(({ label, value }) => (
                   <div
                     key={label}
-                    className="flex items-center justify-between text-sm"
+                    className="flex items-center justify-between gap-3 text-sm"
                   >
-                    <span className="text-muted-foreground">{label}</span>
-                    <span className="font-medium text-foreground">{value}</span>
+                    <span className="shrink-0 text-muted-foreground">{label}</span>
+                    <AmountText value={String(value)} className="text-right font-medium text-foreground" />
                   </div>
                 ))}
               </div>
@@ -636,7 +619,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
 
         {/* ── Bottom: status + actions (always visible) ── */}
 
-        <div className="border-t border-border px-6 pb-6 pt-5">
+        <div className="sticky bottom-0 z-10 border-t border-border bg-[#fafafa] px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-5">
           {state !== "input" && progress && (
             <TransactionProgress
               className="mb-4 lg:hidden"
