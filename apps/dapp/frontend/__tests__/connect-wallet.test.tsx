@@ -162,4 +162,32 @@ describe("ConnectWallet", () => {
     expect(screen.getByTestId("unpriced-assets-notice")).toHaveTextContent("Excludes unpriced assets: XLM, USDT");
     expect(screen.queryByRole("button", { name: /fund with friendbot/i })).not.toBeInTheDocument();
   });
+
+  it("distinguishes pending prices from unavailable prices while loading", async () => {
+    const { useWallet } = await import("@/components/wallet-provider");
+    vi.mocked(useWallet).mockReturnValue({
+      connect: mockConnect,
+      disconnect: mockDisconnect,
+      isConnecting: false,
+      wallets: [],
+      walletsLoaded: true,
+      isConnected: true,
+      address: "GABC1234567890",
+      selectedWalletId: "freighter",
+    } as unknown as ReturnType<typeof useWallet>);
+    mockUsePortfolio.mockReturnValue({
+      balances: { USDC: 0, XLM: 10_000, USDT: 0 },
+      applyBalanceUpdate: vi.fn(),
+    });
+    mockUseTokenPrices.mockReturnValue({
+      prices: { XLM: 0, USDC: 1.0 },
+      loading: true,
+    });
+
+    render(<ConnectWallet />);
+    expect(screen.getByTestId("wallet-total-usd")).toHaveTextContent("Loading...");
+    expect(screen.queryByTestId("unpriced-assets-notice")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wallet-asset-balances")).toHaveTextContent("10,000 XLM");
+    expect(screen.queryByText("Price unavailable")).not.toBeInTheDocument();
+  });
 });

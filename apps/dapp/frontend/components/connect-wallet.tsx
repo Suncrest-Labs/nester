@@ -108,7 +108,7 @@ export function ConnectWallet() {
     const { connect, isConnecting, wallets, walletsLoaded, isConnected, address, disconnect } = useWallet();
     const { balances, applyBalanceUpdate } = usePortfolio();
     const { addNotification } = useNotifications();
-    const { prices: tokenPrices } = useTokenPrices();
+    const { prices: tokenPrices, loading: pricesLoading } = useTokenPrices();
     const { formatCurrency, formatNumber } = useLocale();
 
     const [error, setError] = useState<string | null>(null);
@@ -250,7 +250,9 @@ export function ConnectWallet() {
                                 <div className="w-full rounded-2xl border border-border bg-secondary/30 p-4 mb-6 text-center">
                                     <p className="text-sm text-muted-foreground mb-1">Available Balance</p>
                                     <p className="text-2xl font-light font-heading text-foreground" data-testid="wallet-total-usd">
-                                        {formatCurrency(portfolioSummary.totalUsd, "USD")}
+                                        {pricesLoading && !portfolioSummary.isEmpty
+                                            ? "Loading..."
+                                            : formatCurrency(portfolioSummary.totalUsd, "USD")}
                                     </p>
                                     {portfolioSummary.assets.length > 0 && (
                                         <ul className="mt-3 space-y-1 border-t border-border/60 pt-3 text-xs text-muted-foreground" data-testid="wallet-asset-balances">
@@ -262,13 +264,15 @@ export function ConnectWallet() {
                                                     <span>
                                                         {asset.usdValue !== null
                                                             ? formatCurrency(asset.usdValue, "USD")
-                                                            : "Price unavailable"}
+                                                            : pricesLoading
+                                                                ? "Loading..."
+                                                                : "Price unavailable"}
                                                     </span>
                                                 </li>
                                             ))}
                                         </ul>
                                     )}
-                                    {portfolioSummary.unpricedAssets.length > 0 && (
+                                    {!pricesLoading && portfolioSummary.unpricedAssets.length > 0 && (
                                         <p className="mt-2 text-xs text-amber-600 dark:text-amber-400" data-testid="unpriced-assets-notice">
                                             Excludes unpriced assets: {portfolioSummary.unpricedAssets.join(", ")}
                                         </p>
