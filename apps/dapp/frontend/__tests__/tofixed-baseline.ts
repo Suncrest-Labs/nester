@@ -7,7 +7,7 @@ to lib/i18n/format.ts.
 export const TOFIXED_BASELINE: Record<string, number> = {
   "app/dashboard/client-page.tsx": 3,
   "app/dashboard/history/client-page.tsx": 1,
-  "app/portfolio/client-page.tsx": 8,
+  "app/portfolio/client-page.tsx": 4,
   "app/savings/shared/[token]/client-page.tsx": 1,
   "app/stocks/client-page.tsx": 14,
   "app/vaults/[id]/client-page.tsx": 1,

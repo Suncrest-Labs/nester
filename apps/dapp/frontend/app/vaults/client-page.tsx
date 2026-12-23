@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, Suspense, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
@@ -10,6 +9,7 @@ import { AppShell } from "@/components/app-shell";
 import { DepositModal } from "@/components/vault/depositModal";
 import { PositionCards } from "@/components/position-cards";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { usePortfolio } from "@/components/portfolio-provider";
 import {
     ArrowUpRight,
@@ -429,17 +429,14 @@ function StatsBarWrapper() {
 
 export default function VaultsPage() {
     const { isConnected } = useWallet();
+    useRequireWallet();
     const { positions } = usePortfolio();
-    const router = useRouter();
     const [selectedVault, setSelectedVault] = useState<VaultType | null>(null);
     const [view, setView] = useState<"list" | "grid">("list");
 
     const MARKET_IDS = ["usdc", "xlm", "xlm-usdc", "defi500"];
     const marketPositions = positions.filter((p) => MARKET_IDS.includes(p.vaultId));
 
-    useEffect(() => {
-        if (!isConnected) router.push("/");
-    }, [isConnected, router]);
 
     if (!isConnected) return null;
 

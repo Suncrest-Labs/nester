@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { AppShell } from "@/components/app-shell";
 import { VaultDetailSkeleton } from "@/components/skeletons/page-skeletons";
 import Link from "next/link";
@@ -76,6 +77,7 @@ function UtilizationBar({ value, large }: { value: number; large?: boolean }) {
 
 export default function VaultDetailPage() {
     const { isConnected } = useWallet();
+    useRequireWallet();
     const router = useRouter();
     const { id } = useParams();
     const [depositOpen, setDepositOpen] = useState(false);
@@ -92,8 +94,7 @@ export default function VaultDetailPage() {
             : vault?.currentApy;
 
     useEffect(() => {
-        if (!isConnected) router.push("/");
-        else if (!isLoading && !vault) router.replace("/vaults");
+        if (isConnected && !isLoading && !vault) router.replace("/vaults");
     }, [isConnected, isLoading, vault, router]);
 
     if (!isConnected) return null;

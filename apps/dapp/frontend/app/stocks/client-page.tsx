@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/app-shell";
 import { LoadingRegion } from "@/components/ui/skeleton/skeleton";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { getAccessToken } from "@/lib/auth/token-store";
 import { apiRequest } from "@/lib/api/client";
 import {
@@ -243,7 +243,7 @@ function PoolRow({
 
 export default function StocksPage() {
     const { isConnected } = useWallet();
-    const router = useRouter();
+    useRequireWallet();
     const [search, setSearch] = useState("");
 
     const [pools, setPools] = useState<YieldPool[]>([]);
@@ -291,9 +291,6 @@ export default function StocksPage() {
     }, [isConnected, getToken]);
 
     // ── redirect if not connected ─────────────────────────────────────────────
-    useEffect(() => {
-        if (!isConnected) router.push("/");
-    }, [isConnected, router]);
 
     if (!isConnected) return null;
 

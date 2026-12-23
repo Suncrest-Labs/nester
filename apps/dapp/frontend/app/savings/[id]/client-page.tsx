@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -22,6 +22,7 @@ import {
 import { AppShell } from "@/components/app-shell";
 import { SavingsDetailSkeleton } from "@/components/skeletons/page-skeletons";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast/toast-provider";
 import {
@@ -226,6 +227,7 @@ function ContributionHistory({ goalId }: { goalId: string }) {
 
 export default function SavingsGoalDetailPage() {
   const { isConnected } = useWallet();
+  useRequireWallet();
   const router = useRouter();
   const params = useParams();
   const queryClient = useQueryClient();
@@ -236,9 +238,6 @@ export default function SavingsGoalDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!isConnected) router.push("/");
-  }, [isConnected, router]);
 
   if (!isConnected) return null;
 

@@ -22,6 +22,15 @@ export interface WalletInfo {
     isAvailable: boolean;
 }
 
+/**
+ * - `restoring`: a saved session may still be reconnecting; don't treat the
+ *   user as signed out yet.
+ * - `connected`: a wallet address is available.
+ * - `disconnected`: restore has finished (or there was nothing to restore)
+ *   and no wallet is connected.
+ */
+export type WalletStatus = "restoring" | "connected" | "disconnected";
+
 export interface WalletUser {
     address: string | null;
     name?: string | null;
@@ -31,6 +40,8 @@ interface WalletState {
     address: string | null;
     user: WalletUser | null;
     isConnected: boolean;
+    /** Lifecycle of the wallet session, including the restore on page load. */
+    status: WalletStatus;
     isConnecting: boolean;
     wallets: WalletInfo[];
     walletsLoaded: boolean;
@@ -49,6 +60,7 @@ const WalletContext = createContext<WalletState>({
     address: null,
     user: null,
     isConnected: false,
+    status: "disconnected",
     isConnecting: false,
     wallets: [],
     walletsLoaded: false,
@@ -88,6 +100,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         null
     );
     const [kitReady, setKitReady] = useState(false);
+    // True until the saved-session restore below has finished, successfully
+    // or not. Pages must not redirect a signed-out user before then.
+    const [isRestoring, setIsRestoring] = useState(true);
     const [walletPassphrase, setWalletPassphrase] = useState<string | null>(null);
     const [networkCheckTick, setNetworkCheckTick] = useState(0);
     const recheckWalletNetwork = useCallback(() => setNetworkCheckTick((t) => t + 1), []);
@@ -192,6 +207,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             } catch (err) {
                 console.error("Failed to initialize wallet kit:", err);
                 setWalletsLoaded(true);
+            } finally {
+                setIsRestoring(false);
             }
         };
 
@@ -271,6 +288,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
                 address,
                 user: address ? { address } : null,
                 isConnected: !!address,
+                status: address ? "connected" : isRestoring ? "restoring" : "disconnected",
                 isConnecting,
                 wallets,
                 walletsLoaded,

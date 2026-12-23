@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
     Bell,
@@ -19,6 +18,7 @@ import {
     Sliders,
 } from "lucide-react";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { AppShell } from "@/components/app-shell";
 import { useNotifications } from "@/components/notifications-provider";
 import { NotificationActionLink } from "@/components/notification-action-link";
@@ -40,7 +40,7 @@ const CATEGORY_FILTERS: { id: "all" | NotificationCategory; label: string }[] = 
 
 export default function NotificationsPage() {
     const { isConnected: walletConnected } = useWallet();
-    const router = useRouter();
+    useRequireWallet();
     const shouldReduceMotion = useReducedMotion();
 
     const {
@@ -65,11 +65,6 @@ export default function NotificationsPage() {
     const streamTabRef = useRef<HTMLButtonElement>(null);
     const preferencesTabRef = useRef<HTMLButtonElement>(null);
 
-    useEffect(() => {
-        if (!walletConnected) {
-            router.push("/");
-        }
-    }, [walletConnected, router]);
 
     if (!walletConnected) return null;
 

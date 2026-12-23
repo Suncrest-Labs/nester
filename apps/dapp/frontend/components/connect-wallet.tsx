@@ -1,6 +1,7 @@
 "use client";
 
 import { useWallet, type WalletInfo } from "@/components/wallet-provider";
+import { resolvePostConnectPath } from "@/lib/return-to";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowRight, Loader2, AlertCircle, ChevronDown, CheckCircle2, Wallet } from "lucide-react";
 import Image from "next/image";
@@ -162,7 +163,7 @@ export function ConnectWallet() {
     };
 
     const handleContinue = () => {
-        router.push("/dashboard");
+        router.push(resolvePostConnectPath(window.location.search));
     };
 
     const sorted = [...wallets].sort((a, b) => {

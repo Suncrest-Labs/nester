@@ -24,8 +24,10 @@ export interface ProtocolApyPoint {
 export interface ProtocolSnapshot {
   protocol: string;
   currentApy: number;
-  avg30d: number;
-  trend7d: number;
+  /** Mean over the last 30 days, or null when there is no history. */
+  avg30d: number | null;
+  /** Change in percentage points over 7 days, or null without a week of history. */
+  trend7d: number | null;
   allocationPct?: number;
 }
 
@@ -33,12 +35,18 @@ interface YieldComparisonChartProps {
   history: ProtocolApyPoint[];
   snapshots: ProtocolSnapshot[];
   loading?: boolean;
+  /** Message to show instead of the chart when loading the data failed. */
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 // ── Period options ─────────────────────────────────────────────────────────────
 
-const PERIODS = ["30d", "90d", "1y"] as const;
+// The comparison API serves at most 90 days of history.
+const PERIODS = ["30d", "90d"] as const;
 type Period = (typeof PERIODS)[number];
+
+const PERIOD_DAYS: Record<Period, number> = { "30d": 30, "90d": 90 };
 
 const PROTOCOL_COLORS: Record<string, string> = {
   Blend: "#6366f1",
@@ -72,25 +80,46 @@ export function YieldComparisonChart({
   history,
   snapshots,
   loading = false,
+  error = null,
+  onRetry,
 }: YieldComparisonChartProps) {
   const [period, setPeriod] = useState<Period>("30d");
 
-  const periodDays: Record<Period, number> = { "30d": 30, "90d": 90, "1y": 365 };
 
   const filteredHistory = useMemo(() => {
     const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - periodDays[period]);
+    cutoff.setDate(cutoff.getDate() - PERIOD_DAYS[period]);
     return history.filter((d) => new Date(d.date) >= cutoff);
-  }, [history, period, periodDays]);
+  }, [history, period]);
 
   const protocols = useMemo(() => {
-    if (history.length === 0) return [];
-    const keys = Object.keys(history[0]).filter((k) => k !== "date");
+    // A protocol can be missing on some days, so collect keys from every row.
+    const keys = [...new Set(history.flatMap((row) => Object.keys(row)))].filter((k) => k !== "date");
     // Put Nester last so its line renders on top
     return [...keys.filter((k) => k !== "Nester"), ...keys.filter((k) => k === "Nester")];
   }, [history]);
 
   if (loading) return <ChartSkeleton />;
+
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="flex h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-black/8 dark:border-white/8 bg-white dark:bg-[#100F0F]"
+      >
+        <p className="text-sm text-black/55 dark:text-white/55">{error}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-md bg-black/[0.06] dark:bg-white/[0.06] px-3 py-1 text-[12px] font-medium text-black dark:text-white"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
 
   const isEmpty = filteredHistory.length === 0 || protocols.length === 0;
 
@@ -117,7 +146,7 @@ export function YieldComparisonChart({
       {/* Line chart */}
       {isEmpty ? (
         <div className="flex h-[260px] items-center justify-center rounded-2xl border border-black/8 dark:border-white/8 bg-white dark:bg-[#100F0F]">
-          <p className="text-sm text-black/35 dark:text-white/35">No APY history available for this period.</p>
+          <p className="text-sm text-black/35 dark:text-white/35">Not enough history yet.</p>
         </div>
       ) : (
         <div className="rounded-2xl border border-black/8 dark:border-white/8 bg-white dark:bg-[#100F0F] p-4">
@@ -214,9 +243,12 @@ export function YieldComparisonChart({
                     {row.currentApy.toFixed(1)}%
                   </td>
                   <td className="py-3 pr-4 text-right font-mono text-sm text-black/55 dark:text-white/55">
-                    {row.avg30d.toFixed(1)}%
+                    {row.avg30d != null ? `${row.avg30d.toFixed(1)}%` : "—"}
                   </td>
                   <td className="py-3 pr-4 text-right">
+                    {row.trend7d == null ? (
+                      <span className="font-mono text-sm text-black/35 dark:text-white/35">—</span>
+                    ) : (
                     <span
                       className={cn(
                         "inline-flex items-center gap-0.5 font-mono text-sm",
@@ -230,6 +262,7 @@ export function YieldComparisonChart({
                       )}
                       {Math.abs(row.trend7d).toFixed(1)}%
                     </span>
+                    )}
                   </td>
                   <td className="py-3 text-right text-sm text-black/55 dark:text-white/55">
                     {row.allocationPct != null ? `${row.allocationPct.toFixed(0)}%` : "—"}
