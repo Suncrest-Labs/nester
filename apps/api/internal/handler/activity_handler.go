@@ -20,10 +20,11 @@ import (
 // it without a database.
 type ActivityLister interface {
 	List(ctx context.Context, userID uuid.UUID, filter activity.ListFilter) ([]activity.Item, string, string, error)
+	Summary(ctx context.Context, userID uuid.UUID, filter activity.ListFilter) ([]activity.AssetSummary, error)
 }
 
-// ActivityHandler serves GET /api/v1/activity: the unified transaction-
-// history feed the dApp's history page consumes.
+// ActivityHandler serves GET /api/v1/activity, the unified transaction-
+// history feed the dApp's history page consumes, and its totals.
 type ActivityHandler struct {
 	svc ActivityLister
 }
@@ -34,6 +35,7 @@ func NewActivityHandler(svc ActivityLister) *ActivityHandler {
 
 func (h *ActivityHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/activity", h.list)
+	mux.HandleFunc("GET /api/v1/activity/summary", h.summary)
 }
 
 // activityItemDTO matches the frontend's fixed Transaction contract
@@ -82,42 +84,12 @@ var activityStatusInternalToDisplay = map[activity.Status]string{
 }
 
 func (h *ActivityHandler) list(w http.ResponseWriter, r *http.Request) {
-	user, ok := auth.GetUserFromContext(r.Context())
+	userID, filter, ok := parseActivityRequest(w, r)
 	if !ok {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized"))
-		return
-	}
-	userID, err := uuid.Parse(user.ID)
-	if err != nil {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "invalid token subject"))
 		return
 	}
 
-	params, err := listquery.ParseActivityList(r)
-	if err != nil {
-		if writeLimitError(w, err) {
-			return
-		}
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
-		return
-	}
-
-	types := make([]activity.EventType, len(params.Types))
-	for i, t := range params.Types {
-		types[i] = activity.EventType(t)
-	}
-
-	items, nextCursor, prevCursor, err := h.svc.List(r.Context(), userID, activity.ListFilter{
-		Types:    types,
-		Status:   activity.Status(params.Status),
-		VaultID:  params.VaultID,
-		From:     params.From,
-		To:       params.To,
-		Search:   params.Search,
-		Cursor:   params.Cursor,
-		Backward: params.Backward,
-		Limit:    params.Limit,
-	})
+	items, nextCursor, prevCursor, err := h.svc.List(r.Context(), userID, filter)
 	if err != nil {
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
 		return
@@ -154,4 +126,61 @@ func (h *ActivityHandler) list(w http.ResponseWriter, r *http.Request) {
 		NextCursor: nextCursor,
 		PrevCursor: prevCursor,
 	})
+}
+
+// summary serves per-asset totals over the whole filtered range. It takes the
+// same query parameters as list and ignores cursor and limit.
+func (h *ActivityHandler) summary(w http.ResponseWriter, r *http.Request) {
+	userID, filter, ok := parseActivityRequest(w, r)
+	if !ok {
+		return
+	}
+
+	totals, err := h.svc.Summary(r.Context(), userID, filter)
+	if err != nil {
+		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "INTERNAL_ERROR", "could not load activity summary"))
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, response.OK(totals))
+}
+
+// parseActivityRequest reads the caller and filter shared by list and summary.
+// When ok is false it has already written the error response.
+func parseActivityRequest(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, filter activity.ListFilter, ok bool) {
+	user, ok := auth.GetUserFromContext(r.Context())
+	if !ok {
+		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized"))
+		return uuid.Nil, activity.ListFilter{}, false
+	}
+	userID, err := uuid.Parse(user.ID)
+	if err != nil {
+		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "invalid token subject"))
+		return uuid.Nil, activity.ListFilter{}, false
+	}
+
+	params, err := listquery.ParseActivityList(r)
+	if err != nil {
+		if writeLimitError(w, err) {
+			return uuid.Nil, activity.ListFilter{}, false
+		}
+		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
+		return uuid.Nil, activity.ListFilter{}, false
+	}
+
+	types := make([]activity.EventType, len(params.Types))
+	for i, t := range params.Types {
+		types[i] = activity.EventType(t)
+	}
+
+	return userID, activity.ListFilter{
+		Types:    types,
+		Status:   activity.Status(params.Status),
+		VaultID:  params.VaultID,
+		From:     params.From,
+		To:       params.To,
+		Search:   params.Search,
+		Cursor:   params.Cursor,
+		Backward: params.Backward,
+		Limit:    params.Limit,
+	}, true
 }

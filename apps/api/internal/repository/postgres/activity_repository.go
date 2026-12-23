@@ -22,6 +22,37 @@ func NewActivityRepository(db *sql.DB) *ActivityRepository {
 	return &ActivityRepository{db: db}
 }
 
+// activityFeedCTE unions the source tables behind List and Summary, so both
+// always see the same rows.
+//
+// Each arm projects user_id: buildActivityWhere filters the unioned feed
+// by it, and a CTE column that is not projected cannot be referenced in
+// the outer WHERE. Without it every call failed with "column user_id
+// does not exist". The per-arm $1 predicates stay so each source table
+// is narrowed before the union rather than after.
+const activityFeedCTE = `
+WITH activity_feed AS (
+	SELECT vt.id, vt.user_id, vt.type AS type, vt.amount, v.currency,
+	       'completed'::text AS status, vt.created_at,
+	       vt.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
+	       COALESCE(vt.transaction_hash, '') AS ref, vt.search_vector AS search_vector,
+	       vt.shares_minted_or_burned AS shares, vt.share_price_at_time AS share_price
+	  FROM vault_transactions vt
+	  JOIN vaults v ON v.id = vt.vault_id
+	 WHERE vt.user_id = $1 AND vt.type IN ('deposit', 'withdrawal', 'rebalance')
+
+	UNION ALL
+
+	SELECT yh.id, yh.user_id, 'yield_earned' AS type, yh.amount, yh.currency,
+	       'completed'::text AS status, yh.harvested_at AS created_at,
+	       yh.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
+	       COALESCE(yh.tx_hash, '') AS ref, to_tsvector('english', '') AS search_vector,
+	       NULL::numeric AS shares, NULL::numeric AS share_price
+	  FROM yield_harvests yh
+	  JOIN vaults v ON v.id = yh.vault_id
+	 WHERE yh.user_id = $1
+)`
+
 // List returns one page of the unified activity feed for userID: deposits,
 // withdrawals, and rebalances from vault_transactions, and yield harvests
 // from yield_harvests, merged and ordered by created_at. vault_transactions.type='harvest' rows are deliberately
@@ -55,33 +86,7 @@ func (r *ActivityRepository) List(ctx context.Context, userID uuid.UUID, filter 
 		args = append(args, keysetArgs...)
 	}
 
-	// Each arm projects user_id: buildActivityWhere filters the unioned feed
-	// by it, and a CTE column that is not projected cannot be referenced in
-	// the outer WHERE. Without it every call failed with "column user_id
-	// does not exist". The per-arm $1 predicates stay so each source table
-	// is narrowed before the union rather than after.
-	query := fmt.Sprintf(`
-		WITH activity_feed AS (
-			SELECT vt.id, vt.user_id, vt.type AS type, vt.amount, v.currency,
-			       'completed'::text AS status, vt.created_at,
-			       vt.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
-			       COALESCE(vt.transaction_hash, '') AS ref, vt.search_vector AS search_vector,
-			       vt.shares_minted_or_burned AS shares, vt.share_price_at_time AS share_price
-			  FROM vault_transactions vt
-			  JOIN vaults v ON v.id = vt.vault_id
-			 WHERE vt.user_id = $1 AND vt.type IN ('deposit', 'withdrawal', 'rebalance')
-
-			UNION ALL
-
-			SELECT yh.id, yh.user_id, 'yield_earned' AS type, yh.amount, yh.currency,
-			       'completed'::text AS status, yh.harvested_at AS created_at,
-			       yh.vault_id, COALESCE(v.name, v.currency || ' Vault') AS vault_name,
-			       COALESCE(yh.tx_hash, '') AS ref, to_tsvector('english', '') AS search_vector,
-			       NULL::numeric AS shares, NULL::numeric AS share_price
-			  FROM yield_harvests yh
-			  JOIN vaults v ON v.id = yh.vault_id
-			 WHERE yh.user_id = $1
-		)
+	query := fmt.Sprintf(activityFeedCTE+`
 		SELECT id, type, amount, currency, status, created_at, vault_id, vault_name, ref, shares, share_price
 		FROM activity_feed
 		WHERE %s
@@ -154,6 +159,40 @@ func (r *ActivityRepository) List(ctx context.Context, userID uuid.UUID, filter 
 		})
 	}
 	return items, nextCursor, prevCursor, nil
+}
+
+// Summary totals deposits, withdrawals and yield per asset over every row
+// matching filter. Rebalances move funds between sources, so they are not
+// counted. An asset with no matching row is left out.
+func (r *ActivityRepository) Summary(ctx context.Context, userID uuid.UUID, filter activity.ListFilter) ([]activity.AssetSummary, error) {
+	where, args := buildActivityWhere(userID, filter)
+
+	query := fmt.Sprintf(activityFeedCTE+`
+		SELECT currency,
+		       COALESCE(SUM(amount) FILTER (WHERE type = 'deposit'), 0)::text,
+		       COALESCE(SUM(amount) FILTER (WHERE type = 'withdrawal'), 0)::text,
+		       COALESCE(SUM(amount) FILTER (WHERE type = 'yield_earned'), 0)::text
+		FROM activity_feed
+		WHERE %s AND type <> 'rebalance'
+		GROUP BY currency
+		ORDER BY currency
+	`, where) // #nosec G201 -- where is built only from the allowlisted clauses in buildActivityWhere; values are $N placeholders
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	defer rows.Close()
+
+	summaries := []activity.AssetSummary{}
+	for rows.Next() {
+		var s activity.AssetSummary
+		if err := rows.Scan(&s.Asset, &s.Deposited, &s.Withdrawn, &s.Yield); err != nil {
+			return nil, err
+		}
+		summaries = append(summaries, s)
+	}
+	return summaries, rows.Err()
 }
 
 func buildActivityWhere(userID uuid.UUID, filter activity.ListFilter) (string, []any) {

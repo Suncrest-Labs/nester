@@ -15,9 +15,9 @@ export interface Transaction {
  * The PDF includes Nester branding, a summary, and a table of transactions.
  */
 export interface Summary {
-  totalYield: number;
-  totalDeposited: number;
-  totalWithdrawn: number;
+  totalYield: number | string;
+  totalDeposited: number | string;
+  totalWithdrawn: number | string;
 }
 
 /**
@@ -27,10 +27,13 @@ export interface Summary {
 export const exportPdf = ({
   transactions,
   summary,
+  period,
   title = 'Nester Transaction Statement',
 }: {
   transactions: Transaction[];
   summary: Summary;
+  /** Date range the summary covers, printed under the title. */
+  period?: string;
   title?: string;
 }) => {
   const doc = new jsPDF();
@@ -40,6 +43,7 @@ export const exportPdf = ({
   doc.text(title, 14, 20);
   doc.setFontSize(12);
   doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 30);
+  if (period) doc.text(`Period: ${period}`, 14, 37);
 
   // Summary section
   doc.text('Summary', 14, 45);

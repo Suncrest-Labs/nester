@@ -27,9 +27,11 @@ interface Props {
   error?: string;
   onExportCsv: () => void;
   onExportPdf: () => void;
+  /** True while the totals the statement needs are missing. */
+  pdfDisabled?: boolean;
 }
 
-const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExportCsv, onExportPdf }) => {
+const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExportCsv, onExportPdf, pdfDisabled }) => {
   const renderStatus = (status: Transaction['status']) => {
     const colors = {
       Confirmed: 'bg-green-100 text-green-800',
@@ -121,7 +123,11 @@ const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExp
         <button onClick={onExportCsv} className="inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
           <Download className="mr-1 h-4 w-4" /> CSV
         </button>
-        <button onClick={onExportPdf} className="inline-flex items-center rounded-md bg-gray-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-900">
+        <button
+          onClick={onExportPdf}
+          disabled={pdfDisabled}
+          className="inline-flex items-center rounded-md bg-gray-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-50"
+        >
           <FileText className="mr-1 h-4 w-4" /> PDF
         </button>
       </div>

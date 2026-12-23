@@ -90,6 +90,7 @@ var authzMatrix = []AuthzRoute{
 
 	// ── Activity / notifications ─────────────────────────────────────────
 	{Method: "GET", Path: "/api/v1/activity"},
+	{Method: "GET", Path: "/api/v1/activity/summary"},
 
 	// ── User ─────────────────────────────────────────────────────────────
 	{Method: "GET", Path: "/api/v1/users/me"},
