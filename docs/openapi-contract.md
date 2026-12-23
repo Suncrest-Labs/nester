@@ -26,12 +26,13 @@ exists today and what is deliberately deferred.
 
 ## Scope of this first slice
 
-Only the vault lifecycle routes are covered:
+Only the vault lifecycle routes and the activity summary are covered:
 
 - `POST /api/v1/vaults` (create)
 - `GET /api/v1/vaults/{id}` (get)
 - `POST /api/v1/vaults/{id}/deposit`
 - `POST /api/v1/vaults/{id}/withdraw`
+- `GET /api/v1/activity/summary` (added with #1821)
 
 These were chosen because they have the cleanest request/response shapes and
 include a genuine optional-vs-nullable example

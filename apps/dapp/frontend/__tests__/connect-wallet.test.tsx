@@ -74,7 +74,7 @@ describe("ConnectWallet", () => {
       address: "GABC1234567890",
       user: { address: "GABC1234567890" },
       selectedWalletId: "freighter",
-    } as ReturnType<typeof useWallet>);
+    } as unknown as ReturnType<typeof useWallet>);
 
     render(<ConnectWallet />);
     expect(screen.getByText(/wallet connected/i)).toBeInTheDocument();

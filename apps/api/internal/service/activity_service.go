@@ -21,3 +21,7 @@ func NewActivityService(repo activity.Repository) *ActivityService {
 func (s *ActivityService) List(ctx context.Context, userID uuid.UUID, filter activity.ListFilter) ([]activity.Item, string, string, error) {
 	return s.repo.List(ctx, userID, filter)
 }
+
+func (s *ActivityService) Summary(ctx context.Context, userID uuid.UUID, filter activity.ListFilter) ([]activity.AssetSummary, error) {
+	return s.repo.Summary(ctx, userID, filter)
+}

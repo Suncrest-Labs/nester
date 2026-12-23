@@ -303,7 +303,8 @@ export function DepositModal({
                 {
                     walletAddress: address,
                     contractId,
-                    amount,
+                    amount: depositAmount,
+                    minSharesOut,
                 },
                 {
                     onRestoreNeeded: () =>
@@ -837,12 +838,22 @@ export function WithdrawModal({
                 ? (vaultDef?.contractXlmAddress || vaultDef?.contractAddress || "")
                 : (vaultDef?.contractAddress || "");
 
+            const { value: freshQuote } = await resolveFreshQuote(
+                { value: quote, fetchedAt: quotedAt.current },
+                () => {
+                    const next = getWithdrawalQuote(position.id, typedAmount, { allShares: withdrawAll });
+                    if (!next) throw new Error("Unable to refresh the withdrawal quote. Please try again.");
+                    return next;
+                }
+            );
+            await assertWalletOnDappNetwork();
+
             const { xdr } = await buildWithdrawTransaction(
                 {
                     walletAddress: address,
                     contractId,
-                    shares: quote.sharesBurned,
-                    minAssetsOut: quote.netAmount,
+                    shares: freshQuote.sharesBurned,
+                    minAssetsOut: applySlippageToAmount(freshQuote.netAmount, slippageBps),
                 },
                 {
                     onRestoreNeeded: () =>

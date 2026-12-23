@@ -9,6 +9,7 @@ export interface UserProfile {
   risk_profile?: RiskProfile;
   savings_goal?: string;
   onboarding_completed: boolean;
+  timezone?: string;
 }
 
 export interface UpdateProfileInput {

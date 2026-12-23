@@ -31,6 +31,7 @@ import (
 	"github.com/swaggest/openapi-go"
 	"github.com/swaggest/openapi-go/openapi31"
 
+	"github.com/suncrestlabs/nester/apps/api/internal/domain/activity"
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
@@ -82,7 +83,21 @@ type withdrawRequest struct {
 	TxHash  string    `json:"tx_hash,omitempty"`
 }
 
-// NewReflector builds the reflector with every vault-lifecycle operation
+type activitySummaryRequest struct {
+	Type   string `query:"type" description:"Comma-separated: Deposit, Withdrawal, Rebalance, Yield Earned"`
+	Status string `query:"status" enum:"All,Confirmed,Pending,Failed"`
+	Vault  string `query:"vault" format:"uuid"`
+	From   string `query:"from" description:"RFC3339 or YYYY-MM-DD"`
+	To     string `query:"to" description:"RFC3339 or YYYY-MM-DD (inclusive)"`
+	Search string `query:"q"`
+}
+
+type activitySummaryResponse struct {
+	Success bool                    `json:"success" example:"true"`
+	Data    []activity.AssetSummary `json:"data"`
+}
+
+// NewReflector builds the reflector with every documented operation
 // registered. Returns an error rather than panicking so the CLI entrypoint
 // (cmd/openapi-gen) can report a clean failure instead of a stack trace.
 func NewReflector() (*openapi31.Reflector, error) {
@@ -90,7 +105,7 @@ func NewReflector() (*openapi31.Reflector, error) {
 	r.Spec.Info.
 		WithTitle("Nester API").
 		WithVersion("1.0.0").
-		WithDescription("Generated from Go source (issue #1058). Currently covers the vault lifecycle routes only — see internal/openapi/spec.go for scope.")
+		WithDescription("Generated from Go source (issue #1058). Currently covers the vault lifecycle routes and the activity summary only — see internal/openapi/spec.go for scope.")
 	r.DefaultOptions = append(r.DefaultOptions, fixPointerNullability())
 
 	if err := addCreateVault(r); err != nil {
@@ -103,6 +118,9 @@ func NewReflector() (*openapi31.Reflector, error) {
 		return nil, err
 	}
 	if err := addWithdrawFromVault(r); err != nil {
+		return nil, err
+	}
+	if err := addActivitySummary(r); err != nil {
 		return nil, err
 	}
 
@@ -182,6 +200,22 @@ func addWithdrawFromVault(r *openapi31.Reflector) error {
 	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusNotFound))
 	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusConflict))
 	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusServiceUnavailable))
+	return r.AddOperation(op)
+}
+
+func addActivitySummary(r *openapi31.Reflector) error {
+	op, err := r.NewOperationContext(http.MethodGet, "/api/v1/activity/summary")
+	if err != nil {
+		return err
+	}
+	op.SetSummary("Total the caller's activity per asset")
+	op.SetDescription("Deposits, withdrawals and yield for every activity row matching the filters, as exact decimal strings. Takes the same filters as GET /api/v1/activity and does not depend on the page.")
+	op.SetTags("Activity")
+	op.AddReqStructure(new(activitySummaryRequest))
+	op.AddRespStructure(new(activitySummaryResponse), openapi.WithHTTPStatus(http.StatusOK))
+	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusBadRequest))
+	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusUnauthorized))
+	op.AddRespStructure(new(errorResponse), openapi.WithHTTPStatus(http.StatusInternalServerError))
 	return r.AddOperation(op)
 }
 

@@ -62,7 +62,18 @@ type ListFilter struct {
 	Limit    int
 }
 
+// AssetSummary totals one asset over every activity row matching a filter.
+type AssetSummary struct {
+	Asset     string          `json:"asset"`
+	Deposited decimal.Decimal `json:"deposited"`
+	Withdrawn decimal.Decimal `json:"withdrawn"`
+	Yield     decimal.Decimal `json:"yield"`
+}
+
 // Repository is the read side of the unified activity feed.
 type Repository interface {
 	List(ctx context.Context, userID uuid.UUID, filter ListFilter) (items []Item, nextCursor, prevCursor string, err error)
+	// Summary applies the same filter as List but ignores Cursor, Backward
+	// and Limit, so its totals do not depend on the page being viewed.
+	Summary(ctx context.Context, userID uuid.UUID, filter ListFilter) ([]AssetSummary, error)
 }

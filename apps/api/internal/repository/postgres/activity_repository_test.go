@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,4 +252,74 @@ func TestActivityRepositoryIntegration_KeysetPaginationForwardAndBackward(t *tes
 		}
 	}
 	_ = page2
+}
+
+// Totals must cover every matching row, not one page, and never mix assets
+// (nester#1821).
+func TestActivityRepositoryIntegration_Summary(t *testing.T) {
+	db := openIntegrationDB(t)
+	applyIntegrationMigrations(t, db)
+	resetIntegrationTables(t, db)
+	ctx := context.Background()
+
+	userID := seedIntegrationUser(t, db)
+	usdcVault := seedIntegrationVault(t, db, userID)
+	seedActivityFixtures(t, db, userID, usdcVault)
+
+	xlmVault := seedIntegrationVault(t, db, userID)
+	mustExec(t, db, `UPDATE vaults SET currency = 'XLM' WHERE id = $1`, xlmVault.String())
+	day := func(d int) time.Time { return time.Date(2026, 2, d, 12, 0, 0, 0, time.UTC) }
+	// More rows than a page holds, each with an amount a float cannot sum exactly.
+	for i := 0; i < 30; i++ {
+		mustExec(t, db, `
+			INSERT INTO vault_transactions (id, vault_id, user_id, type, amount, created_at)
+			VALUES ($1, $2, $3, 'deposit', 0.1000001, $4)
+		`, uuid.New().String(), xlmVault.String(), userID.String(), day(1).Add(time.Duration(i)*time.Minute))
+	}
+	mustExec(t, db, `
+		INSERT INTO vault_transactions (id, vault_id, user_id, type, amount, created_at)
+		VALUES ($1, $2, $3, 'withdrawal', 1.5, $4)
+	`, uuid.New().String(), xlmVault.String(), userID.String(), day(10))
+
+	// Another user's money must never show up.
+	otherID := seedIntegrationUser(t, db)
+	mustExec(t, db, `
+		INSERT INTO vault_transactions (id, vault_id, user_id, type, amount, created_at)
+		VALUES ($1, $2, $3, 'deposit', 999, $4)
+	`, uuid.New().String(), seedIntegrationVault(t, db, otherID).String(), otherID.String(), day(1))
+
+	usdc, xlm := "USDC 100/40/5", "XLM 3.000003/1.5/0"
+	from, to := day(1), day(2)
+	tests := []struct {
+		name   string
+		filter activity.ListFilter
+		want   []string
+	}{
+		{"no filter", activity.ListFilter{}, []string{usdc, xlm}},
+		{"limit is ignored", activity.ListFilter{Limit: 2}, []string{usdc, xlm}},
+		{"type", activity.ListFilter{Types: []activity.EventType{activity.EventDeposit}}, []string{"USDC 100/0/0", "XLM 3.000003/0/0"}},
+		{"rebalance only", activity.ListFilter{Types: []activity.EventType{activity.EventRebalance}}, nil},
+		{"status completed", activity.ListFilter{Status: activity.StatusCompleted}, []string{usdc, xlm}},
+		{"status pending", activity.ListFilter{Status: activity.StatusPending}, nil},
+		{"vault", activity.ListFilter{VaultID: xlmVault.String()}, []string{xlm}},
+		{"date range", activity.ListFilter{From: &from, To: &to}, []string{"XLM 3.000003/0/0"}},
+		{"search", activity.ListFilter{Search: "paycheck"}, []string{"USDC 100/0/0"}},
+	}
+
+	repo := NewActivityRepository(db)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summaries, err := repo.Summary(ctx, userID, tt.filter)
+			if err != nil {
+				t.Fatalf("Summary() error = %v", err)
+			}
+			var got []string
+			for _, s := range summaries {
+				got = append(got, fmt.Sprintf("%s %s/%s/%s", s.Asset, s.Deposited, s.Withdrawn, s.Yield))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("Summary() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }

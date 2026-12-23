@@ -1,10 +1,81 @@
 openapi: 3.1.0
 info:
   description: 'Generated from Go source (issue #1058). Currently covers the vault
-    lifecycle routes only — see internal/openapi/spec.go for scope.'
+    lifecycle routes and the activity summary only — see internal/openapi/spec.go
+    for scope.'
   title: Nester API
   version: 1.0.0
 paths:
+  /api/v1/activity/summary:
+    get:
+      description: Deposits, withdrawals and yield for every activity row matching
+        the filters, as exact decimal strings. Takes the same filters as GET /api/v1/activity
+        and does not depend on the page.
+      parameters:
+      - description: 'Comma-separated: Deposit, Withdrawal, Rebalance, Yield Earned'
+        in: query
+        name: type
+        schema:
+          description: 'Comma-separated: Deposit, Withdrawal, Rebalance, Yield Earned'
+          type: string
+      - in: query
+        name: status
+        schema:
+          enum:
+          - All
+          - Confirmed
+          - Pending
+          - Failed
+          type: string
+      - in: query
+        name: vault
+        schema:
+          format: uuid
+          type: string
+      - description: RFC3339 or YYYY-MM-DD
+        in: query
+        name: from
+        schema:
+          description: RFC3339 or YYYY-MM-DD
+          type: string
+      - description: RFC3339 or YYYY-MM-DD (inclusive)
+        in: query
+        name: to
+        schema:
+          description: RFC3339 or YYYY-MM-DD (inclusive)
+          type: string
+      - in: query
+        name: q
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenapiActivitySummaryResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenapiErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenapiErrorResponse'
+          description: Unauthorized
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenapiErrorResponse'
+          description: Internal Server Error
+      summary: Total the caller's activity per asset
+      tags:
+      - Activity
   /api/v1/vaults:
     post:
       description: Registers a new vault for the authenticated user against a Soroban
@@ -198,12 +269,36 @@ paths:
       - Vaults
 components:
   schemas:
+    ActivityAssetSummary:
+      properties:
+        asset:
+          type: string
+        deposited:
+          type: string
+        withdrawn:
+          type: string
+        yield:
+          type: string
+      type: object
     ApperrorFieldDetail:
       properties:
         field:
           type: string
         message:
           type: string
+      type: object
+    OpenapiActivitySummaryResponse:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/ActivityAssetSummary'
+          type:
+          - array
+          - "null"
+        success:
+          examples:
+          - true
+          type: boolean
       type: object
     OpenapiCreateVaultRequest:
       properties:

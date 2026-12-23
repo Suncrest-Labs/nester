@@ -18,6 +18,7 @@ vi.mock("@/components/portfolio-provider", () => ({
 }));
 
 vi.mock("@/lib/stellar/transaction", () => ({
+    TX_STAGES: ["simulate", "sign", "submit", "confirmed"],
     executeVaultDeposit: vi.fn(),
     UserRejectedError: class UserRejectedError extends Error {},
     TransactionFailedError: class TransactionFailedError extends Error {},

@@ -9,7 +9,10 @@ import { exportActivityCsv, type ActivityExportRow } from "@/lib/export/csv";
 import { exportPdf } from "@/lib/export/pdf";
 import { useWallet } from "@/components/wallet-provider";
 import { useAuth } from "@/components/auth-provider";
+import { useLocale } from "@/context/locale-context";
+import { useActivitySummary } from "@/hooks/useActivitySummary";
 import { useVaults } from "@/hooks/useVaults";
+import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals";
 import { getStoredToken } from "@/lib/api/client";
 import { AppShell } from "@/components/app-shell";
 import { motion } from "framer-motion";
@@ -33,9 +36,16 @@ interface Transaction {
   sharePrice?: string;
 }
 
+const SUMMARY_CARDS = [
+  { label: "Total Deposited", field: "deposited" },
+  { label: "Total Withdrawn", field: "withdrawn" },
+  { label: "Total Yield Earned", field: "yield" },
+] as const;
+
 export default function HistoryPage() {
   const { isConnected, user } = useWallet();
   const { userId } = useAuth();
+  const { locale } = useLocale();
   const { vaults } = useVaults(userId ?? undefined);
   const router = useRouter();
 
@@ -62,9 +72,8 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const buildQuery = () => {
+  const filterParams = () => {
     const params = new URLSearchParams();
-    if (user?.address) params.append("userId", user.address);
     const activeTypes = Object.keys(filters.types).filter((k) => filters.types[k]);
     if (activeTypes.length) params.append("type", activeTypes.join(","));
     if (filters.fromDate) params.append("from", filters.fromDate);
@@ -72,6 +81,14 @@ export default function HistoryPage() {
     if (filters.vaultId) params.append("vault", filters.vaultId);
     if (filters.status && filters.status !== "All") params.append("status", filters.status);
     if (filters.searchTerm) params.append("q", filters.searchTerm);
+    return params;
+  };
+
+  const { data: summary, isError: summaryFailed } = useActivitySummary(filterParams().toString());
+
+  const buildQuery = () => {
+    const params = filterParams();
+    if (user?.address) params.append("userId", user.address);
     if (cursor) params.append("cursor", cursor);
     params.append("limit", "25");
     return params.toString();
@@ -110,19 +127,6 @@ export default function HistoryPage() {
     });
   }, [transactions, filters.searchTerm]);
 
-  const summary = useMemo(() => {
-    const totalDeposited = transactions
-      .filter((t) => t.type === "Deposit")
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-    const totalWithdrawn = transactions
-      .filter((t) => t.type === "Withdrawal")
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-    const totalYield = transactions
-      .filter((t) => t.type === "Yield Earned")
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-    return { totalDeposited, totalWithdrawn, totalYield };
-  }, [transactions]);
-
   // Exact API amounts, not the 2dp display string, so records reconcile.
   const toExportRows = (txs: typeof filteredTransactions): ActivityExportRow[] =>
     txs.map((tx) => ({
@@ -148,9 +152,16 @@ export default function HistoryPage() {
     exportActivityCsv(toExportRows(filteredTransactions), "nester-activity.csv");
   };
   const handlePdfExport = () => {
+    if (!summary) return;
     exportPdf({
       transactions: toExportTx(filteredTransactions),
-      summary,
+      // The rest of the statement is in English, so its numbers are too.
+      summary: {
+        totalDeposited: formatAssetTotals(summary, "deposited"),
+        totalWithdrawn: formatAssetTotals(summary, "withdrawn"),
+        totalYield: formatAssetTotals(summary, "yield"),
+      },
+      period: formatStatementPeriod(filters.fromDate, filters.toDate),
       title: "Nester Transaction Statement",
     });
   };
@@ -171,26 +182,16 @@ export default function HistoryPage() {
         <div className="text-[28px] font-semibold text-black dark:text-white">Transaction History</div>
       </motion.div>
 
-      {/* Yield Summary */}
+      {/* Totals over the whole filtered range */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3 mb-6">
-        <div className="rounded-xl border p-4 bg-white dark:bg-[#100F0F]">
-          <p className="text-sm text-gray-500">Total Deposited</p>
-          <p className="mt-1 text-lg font-medium text-black dark:text-white">
-            {summary.totalDeposited.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </p>
-        </div>
-        <div className="rounded-xl border p-4 bg-white dark:bg-[#100F0F]">
-          <p className="text-sm text-gray-500">Total Withdrawn</p>
-          <p className="mt-1 text-lg font-medium text-black dark:text-white">
-            {summary.totalWithdrawn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </p>
-        </div>
-        <div className="rounded-xl border p-4 bg-white dark:bg-[#100F0F]">
-          <p className="text-sm text-gray-500">Total Yield Earned</p>
-          <p className="mt-1 text-lg font-medium text-black dark:text-white">
-            {summary.totalYield.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </p>
-        </div>
+        {SUMMARY_CARDS.map(({ label, field }) => (
+          <div key={field} className="rounded-xl border p-4 bg-white dark:bg-[#100F0F]">
+            <p className="text-sm text-gray-500">{label}</p>
+            <p className="mt-1 text-lg font-medium text-black dark:text-white">
+              {summary ? formatAssetTotals(summary, field, locale) : summaryFailed ? "Unavailable" : "—"}
+            </p>
+          </div>
+        ))}
       </div>
 
       <FilterBar vaultOptions={vaultOptions} onChange={setFilters} />
@@ -201,6 +202,7 @@ export default function HistoryPage() {
         error={error ?? undefined}
         onExportCsv={handleCsvExport}
         onExportPdf={handlePdfExport}
+        pdfDisabled={!summary}
       />
 
       {/* Pagination Controls */}

@@ -3,9 +3,11 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,12 @@ type stubActivityLister struct {
 	prevCursor string
 	err        error
 	gotFilter  activity.ListFilter
+	summary    []activity.AssetSummary
+}
+
+func (s *stubActivityLister) Summary(_ context.Context, _ uuid.UUID, filter activity.ListFilter) ([]activity.AssetSummary, error) {
+	s.gotFilter = filter
+	return s.summary, s.err
 }
 
 func (s *stubActivityLister) List(_ context.Context, _ uuid.UUID, filter activity.ListFilter) ([]activity.Item, string, string, error) {
@@ -219,5 +227,55 @@ func TestActivityHandler_InvalidLimitReturnsInvalidLimit(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		assertInvalidLimit(t, "activity limit="+limit, resp.StatusCode, body, "limit must be an integer between 1 and 100")
+	}
+}
+
+func getActivitySummary(t *testing.T, stub *stubActivityLister, query string) (int, string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	NewActivityHandler(stub).Register(mux)
+	server := httptest.NewServer(withAuthUser(mux, uuid.New()))
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/v1/activity/summary" + query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, strings.TrimSpace(string(body))
+}
+
+func TestActivityHandler_Summary_ReturnsExactPerAssetStrings(t *testing.T) {
+	stub := &stubActivityLister{summary: []activity.AssetSummary{{
+		Asset:     "USDC",
+		Deposited: decimal.RequireFromString("1234567890123.456789"),
+		Withdrawn: decimal.RequireFromString("40"),
+	}}}
+	status, body := getActivitySummary(t, stub, "?type=Deposit&status=Confirmed&from=2026-01-01&to=2026-01-31")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", status, body)
+	}
+	want := `{"success":true,"data":[{"asset":"USDC","deposited":"1234567890123.456789","withdrawn":"40","yield":"0"}]}`
+	if body != want {
+		t.Fatalf("body = %s, want %s", body, want)
+	}
+
+	f := stub.gotFilter
+	if len(f.Types) != 1 || f.Types[0] != activity.EventDeposit || f.Status != activity.StatusCompleted || f.From == nil || f.To == nil {
+		t.Fatalf("filters were not passed on: %+v", f)
+	}
+}
+
+func TestActivityHandler_Summary_Errors(t *testing.T) {
+	if status, _ := getActivitySummary(t, &stubActivityLister{}, "?type=NotAType"); status != http.StatusBadRequest {
+		t.Errorf("unknown type: status = %d, want 400", status)
+	}
+	status, body := getActivitySummary(t, &stubActivityLister{err: errors.New("secret db detail")}, "")
+	if status != http.StatusInternalServerError || strings.Contains(body, "secret") {
+		t.Errorf("repository failure: status = %d, body = %s", status, body)
 	}
 }

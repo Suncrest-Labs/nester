@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
     BarChart3,
     CandlestickChart,
@@ -22,6 +22,8 @@ import {
     X,
 } from "lucide-react";
 import { useWallet } from "@/components/wallet-provider";
+import { CopyFeedback } from "@/components/ui/copy-feedback";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { useNetwork } from "@/hooks/useNetwork";
 import { truncateAddress, cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
@@ -111,21 +113,22 @@ function TopBar({ bannerOffset }: { bannerOffset: boolean }) {
     const { address, disconnect } = useWallet();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [walletMenuOpen, setWalletMenuOpen] = useState(false);
-    const [copied, setCopied] = useState(false);
+    const { copy, status: copyStatus } = useCopyToClipboard();
+    const copyRef = useRef<HTMLDivElement>(null);
     const pathname = usePathname();
 
     useEffect(() => {
         if (!walletMenuOpen) return;
-        const handleClick = () => setWalletMenuOpen(false);
+        // Copying leaves the menu open, so its result stays visible.
+        const handleClick = (event: MouseEvent) => {
+            if (!copyRef.current?.contains(event.target as Node)) setWalletMenuOpen(false);
+        };
         document.addEventListener("click", handleClick);
         return () => document.removeEventListener("click", handleClick);
     }, [walletMenuOpen]);
 
     const copyAddress = () => {
-        if (!address) return;
-        navigator.clipboard.writeText(address);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        if (address) void copy(address);
     };
 
     return (
@@ -180,13 +183,16 @@ function TopBar({ bannerOffset }: { bannerOffset: boolean }) {
                                             <p className="mt-0.5 text-[12px] font-mono text-black/60 dark:text-white/70 truncate">{address}</p>
                                         </div>
                                         <div className="py-1">
-                                            <button
-                                                onClick={copyAddress}
-                                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[13px] text-black/60 dark:text-white/70 transition-colors hover:bg-black/[0.03] hover:text-black dark:hover:bg-white/10 dark:hover:text-white"
-                                            >
-                                                <Copy className="h-3.5 w-3.5" />
-                                                {copied ? "Copied!" : "Copy Address"}
-                                            </button>
+                                            <div ref={copyRef}>
+                                                <button
+                                                    onClick={copyAddress}
+                                                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[13px] text-black/60 dark:text-white/70 transition-colors hover:bg-black/[0.03] hover:text-black dark:hover:bg-white/10 dark:hover:text-white"
+                                                >
+                                                    <Copy className="h-3.5 w-3.5" />
+                                                    {copyStatus === "copied" ? "Copied!" : "Copy Address"}
+                                                </button>
+                                                <CopyFeedback status={copyStatus} value={address} className="px-4 pb-2.5" />
+                                            </div>
                                             <Link
                                                 href="/portfolio"
                                                 className="flex w-full items-center gap-2.5 px-4 py-2.5 text-[13px] text-black/60 dark:text-white/70 transition-colors hover:bg-black/[0.03] hover:text-black dark:hover:bg-white/10 dark:hover:text-white"

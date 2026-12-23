@@ -22,6 +22,7 @@ import { useWallet } from "@/components/wallet-provider";
 import { AppShell } from "@/components/app-shell";
 import { useNotifications } from "@/components/notifications-provider";
 import { NotificationActionLink } from "@/components/notification-action-link";
+import { NotificationTime } from "@/components/notification-time";
 import {
     CATEGORY_METADATA,
     type NotificationCategory,
@@ -29,21 +30,6 @@ import {
 } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 import { NotificationsListSkeleton } from "@/components/skeletons/notifications-skeleton";
-
-function formatDateLocale(timestamp: string) {
-    try {
-        const date = new Date(timestamp);
-        return new Intl.DateTimeFormat("en-US", {
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-            timeZone: "UTC",
-        }).format(date);
-    } catch {
-        return timestamp;
-    }
-}
 
 const CATEGORY_FILTERS: { id: "all" | NotificationCategory; label: string }[] = [
     { id: "all", label: "All" },
@@ -351,9 +337,10 @@ export default function NotificationsPage() {
                                                         )}
                                                     </div>
 
-                                                    <span className="text-xs text-muted-foreground">
-                                                        {formatDateLocale(notification.timestamp)}
-                                                    </span>
+                                                    <NotificationTime
+                                                        timestamp={notification.timestamp}
+                                                        className="text-xs text-muted-foreground"
+                                                    />
                                                 </div>
 
                                                 <p className="ml-5 text-sm leading-relaxed text-muted-foreground">

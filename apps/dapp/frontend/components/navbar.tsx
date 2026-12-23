@@ -4,11 +4,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useWallet } from "@/components/wallet-provider";
+import { CopyFeedback } from "@/components/ui/copy-feedback";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { NotificationBell } from "@/components/notification-bell";
 import { ConnectionStatusBadge } from "@/components/connection-status-badge";
 import { truncateAddress, cn } from "@/lib/utils";
 import { LogOut, Copy, Check, ChevronDown, Menu, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNetwork } from "@/hooks/useNetwork";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -23,7 +25,9 @@ export function Navbar() {
     const pathname = usePathname();
     const { address, isConnected, disconnect } = useWallet();
     const { currentNetwork } = useNetwork();
-    const [copied, setCopied] = useState(false);
+    const { copy, status: copyStatus } = useCopyToClipboard();
+    const copied = copyStatus === "copied";
+    const copyRef = useRef<HTMLDivElement>(null);
     const [showMenu, setShowMenu] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [isScrolled, setIsScrolled] = useState(false);
@@ -37,7 +41,10 @@ export function Navbar() {
     // Close wallet menu on outside click
     useEffect(() => {
         if (!showMenu) return;
-        const handleClick = () => setShowMenu(false);
+        // Copying leaves the menu open, so its result stays visible.
+        const handleClick = (event: MouseEvent) => {
+            if (!copyRef.current?.contains(event.target as Node)) setShowMenu(false);
+        };
         document.addEventListener("click", handleClick);
         return () => document.removeEventListener("click", handleClick);
     }, [showMenu]);
@@ -61,11 +68,7 @@ export function Navbar() {
 
     const copyAddress = (e: React.MouseEvent) => {
         e.stopPropagation();
-        if (address) {
-            navigator.clipboard.writeText(address);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        }
+        if (address) void copy(address);
     };
 
     return (
@@ -162,13 +165,16 @@ export function Navbar() {
                                                             {truncateAddress(address, 10)}
                                                         </p>
                                                     </div>
-                                                    <button
-                                                        onClick={copyAddress}
-                                                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-foreground/70 hover:bg-secondary hover:text-foreground transition-colors"
-                                                    >
-                                                        {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
-                                                        {copied ? "Copied!" : "Copy Address"}
-                                                    </button>
+                                                    <div ref={copyRef}>
+                                                        <button
+                                                            onClick={copyAddress}
+                                                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-foreground/70 hover:bg-secondary hover:text-foreground transition-colors"
+                                                        >
+                                                            {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+                                                            {copied ? "Copied!" : "Copy Address"}
+                                                        </button>
+                                                        <CopyFeedback status={copyStatus} value={address} className="px-3 pb-2.5" />
+                                                    </div>
                                                     <Link
                                                         href="/portfolio"
                                                         className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-foreground/70 hover:bg-secondary hover:text-foreground transition-colors"
@@ -248,6 +254,7 @@ export function Navbar() {
                                         {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                                     </button>
                                 </div>
+                                <CopyFeedback status={copyStatus} value={address ?? ""} className="mt-2" />
                             </div>
 
                             {/* Nav links */}

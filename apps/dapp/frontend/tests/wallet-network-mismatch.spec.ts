@@ -66,9 +66,12 @@ test.describe("wallet network guard", () => {
   }) => {
     await openDepositModal(page, MAINNET_PASSPHRASE);
 
-    await page.getByRole("button", { name: "Confirm Deposit" }).dispatchEvent("click");
+    // A mismatch disables the button up front, and the page banner explains why (#1773).
+    const confirm = page.getByRole("button", { name: "Confirm Deposit" });
+    await expect(confirm).toBeDisabled();
+    await confirm.dispatchEvent("click");
 
-    await expect(page.getByText("Switch your wallet to Testnet", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Switch your wallet to Testnet/)).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __freighterSignCalls: number }).__freighterSignCalls)).toBe(0);
   });
 

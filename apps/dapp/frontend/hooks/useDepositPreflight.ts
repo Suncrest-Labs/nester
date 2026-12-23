@@ -47,5 +47,5 @@ export function useDepositPreflight({ address, asset, amount, enabled }: Params)
   const result: PreflightResult | null =
     enabled && address && account !== undefined ? evaluatePreflight({ account, asset, amount }) : null;
 
-  return { result, refresh, horizonUrl, networkPassphrase: currentNetwork.networkPassphrase };
+  return { account: account ?? null, result, refresh, horizonUrl, networkPassphrase: currentNetwork.networkPassphrase };
 }

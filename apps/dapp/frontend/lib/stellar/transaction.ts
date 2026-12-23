@@ -312,7 +312,7 @@ async function simulateAndAssemble(
       fee: restorePreamble.minResourceFee,
       networkPassphrase: network.networkPassphrase,
     })
-      .setSorobanData(restorePreamble.transactionData)
+      .setSorobanData(restorePreamble.transactionData.build())
       .addOperation(Operation.restoreFootprint({}))
       .setTimeout(30)
       .build();
