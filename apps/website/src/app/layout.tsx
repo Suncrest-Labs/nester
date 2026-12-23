@@ -3,6 +3,7 @@ import { Space_Grotesk, Inter, Cormorant } from "next/font/google";
 import { CookieConsent } from "@/components/cookie-consent";
 import { Analytics } from "@/components/analytics";
 import { SmoothScroll } from "@/components/smooth-scroll";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space-grotesk" });
@@ -10,7 +11,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const cormorant = Cormorant({ subsets: ["latin"], weight: ["300", "400"], style: ["normal", "italic"], variable: "--font-cormorant" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://nester.finance"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "Nester | Decentralized Savings & Yield",
     template: "%s | Nester",
@@ -53,8 +54,8 @@ const jsonLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
   "name": "Nester",
-  "url": "https://nester.finance",
-  "logo": "https://nester.finance/logo.png",
+  "url": SITE_URL,
+  "logo": `${SITE_URL}/logo.png`,
   "sameAs": [
     "https://twitter.com/NesterProtocol",
     "https://github.com/Suncrest-Labs/nester"
