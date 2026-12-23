@@ -144,7 +144,7 @@ function DepositScene({ playing }: { playing: boolean }) {
                       <motion.span
                         initial={{ opacity: 0, scale: 0.7 }}
                         animate={{ opacity: 1, scale: 1 }}
-                        className="text-[8px] font-bold tracking-wider uppercase rounded-full px-2 py-0.5 text-black/50"
+                        className="text-[8px] font-bold tracking-wider uppercase rounded-full px-2 py-0.5 text-black/60"
                         style={{ border: "1px solid rgba(0,0,0,0.15)" }}
                       >
                         Selected
@@ -161,7 +161,7 @@ function DepositScene({ playing }: { playing: boolean }) {
                     />
                   </div>
                 </div>
-                <span className={`text-[13px] font-bold tabular-nums flex-shrink-0 ${isSelected ? "text-black" : "text-black/40"}`}>{v.apy}</span>
+                <span className={`text-[13px] font-bold tabular-nums flex-shrink-0 ${isSelected ? "text-black" : "text-black/60"}`}>{v.apy}</span>
               </div>
             </motion.div>
           );
@@ -359,7 +359,7 @@ function OptimizeScene({ playing }: { playing: boolean }) {
         transition={{ duration: 0.45 }}
         className="absolute bottom-0 left-0 right-0 flex items-center justify-between rounded-xl border border-black/10 bg-black/[0.03] px-4 py-3"
       >
-        <span className="text-[9px] tracking-[0.18em] uppercase text-black/30 font-semibold">Blended APY</span>
+        <span className="text-[9px] tracking-[0.18em] uppercase text-black/60 font-semibold">Blended APY</span>
         <motion.span
           animate={{ opacity: [0.7, 1, 0.7] }}
           transition={{ duration: 1.2, repeat: Infinity }}
@@ -418,9 +418,9 @@ function PipeConnector({ active, label }: { active: boolean; label?: string }) {
       {label && (
         <motion.span
           initial={{ opacity: 0 }}
-          animate={{ opacity: active ? 0.4 : 0 }}
+          animate={{ opacity: active ? 1 : 0 }}
           transition={{ delay: 0.3 }}
-          className="absolute left-[calc(50%+10px)] text-[8px] text-black/40 font-mono whitespace-nowrap"
+          className="absolute left-[calc(50%+10px)] text-[8px] text-black/60 font-mono whitespace-nowrap"
         >
           {label}
         </motion.span>
@@ -462,9 +462,9 @@ function AutoInvestScene({ playing }: { playing: boolean }) {
               <div className="flex items-center gap-3 flex-1 min-w-0">
                 {s.logoSlot}
                 <div>
-                  <p className="text-[8px] font-bold tracking-[0.2em] uppercase text-black/28 mb-0.5">{s.label}</p>
-                  <p className={`text-[1.15rem] font-bold leading-tight transition-colors duration-300 ${step >= i ? "text-black" : "text-black/28"}`}>{s.value}</p>
-                  <p className="text-[9px] text-black/28 mt-0.5">{s.sub}</p>
+                  <p className="text-[8px] font-bold tracking-[0.2em] uppercase text-black/60 mb-0.5">{s.label}</p>
+                  <p className={`text-[1.15rem] font-bold leading-tight transition-colors duration-300 ${step >= i ? "text-black" : "text-black/60"}`}>{s.value}</p>
+                  <p className="text-[9px] text-black/60 mt-0.5">{s.sub}</p>
                 </div>
               </div>
               {/* Spinner while active */}
@@ -509,7 +509,7 @@ function AutoInvestScene({ playing }: { playing: boolean }) {
           transition={{ duration: 0.35 }}
           className="mt-2 flex items-center justify-between rounded-xl border border-black/[0.08] bg-white/50 px-4 py-2.5"
         >
-          <span className="text-[9px] tracking-[0.15em] uppercase text-black/30 font-semibold">Next deposit</span>
+          <span className="text-[9px] tracking-[0.15em] uppercase text-black/60 font-semibold">Next deposit</span>
           <span className="text-[11px] font-bold text-black/60 tabular-nums">in 7 days · automatic</span>
         </motion.div>
       )}
@@ -582,7 +582,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
             transition={{ delay: i * 0.07 }}
             className="rounded-xl border border-black/[0.08] bg-white/70 px-3 py-2.5"
           >
-            <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-black/25 mb-1">{m.label}</p>
+            <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-black/60 mb-1">{m.label}</p>
             <AnimatePresence mode="wait">
               <motion.p
                 key={m.value}
@@ -607,7 +607,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
             transition={{ duration: 1.6, repeat: Infinity }}
             className="w-1.5 h-1.5 rounded-full bg-black inline-block"
           />
-          <span className="text-[10px] font-bold tracking-[0.15em] uppercase text-black/40">Portfolio Activity</span>
+          <span className="text-[10px] font-bold tracking-[0.15em] uppercase text-black/60">Portfolio Activity</span>
         </div>
 
         {/* Messages */}
@@ -759,7 +759,7 @@ function ArchitectureScene({ playing }: { playing: boolean }) {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 mb-0.5">
                 <span className={`text-[8px] font-bold tracking-[0.18em] uppercase transition-colors duration-300 ${
-                  activeLayer >= i ? "text-black/50" : "text-black/15"
+                  activeLayer >= i ? "text-black/80" : "text-black/60"
                 }`}>
                   {layer.label}
                 </span>
@@ -780,7 +780,7 @@ function ArchitectureScene({ playing }: { playing: boolean }) {
                 )}
               </div>
               <p className={`text-[10.5px] leading-tight transition-colors duration-300 m-0 ${
-                activeLayer >= i ? "text-black/55" : "text-black/12"
+                activeLayer >= i ? "text-black/75" : "text-black/60"
               }`}>
                 {layer.desc}
               </p>
@@ -792,8 +792,8 @@ function ArchitectureScene({ playing }: { playing: boolean }) {
               transition={{ duration: 0.3 }}
               className={`text-[10px] font-bold tabular-nums flex-shrink-0 px-2.5 py-1 rounded-lg transition-all duration-300 ${
                 activeLayer >= i
-                  ? "text-black/60 bg-black/[0.05] border border-black/[0.08]"
-                  : "text-black/10"
+                  ? "text-black/75 bg-black/[0.05] border border-black/[0.08]"
+                  : "text-black/60"
               }`}
             >
               {layer.detail}
@@ -824,9 +824,9 @@ function ArchitectureScene({ playing }: { playing: boolean }) {
               {activeLayer > i && (
                 <motion.span
                   initial={{ opacity: 0 }}
-                  animate={{ opacity: 0.35 }}
+                  animate={{ opacity: 1 }}
                   transition={{ delay: 0.2 }}
-                  className="absolute left-[calc(50%+12px)] text-[7px] text-black/35 font-mono whitespace-nowrap"
+                  className="absolute left-[calc(50%+12px)] text-[7px] text-black/60 font-mono whitespace-nowrap"
                 >
                   {CONNECTOR_LABELS[i]}
                 </motion.span>
@@ -853,7 +853,7 @@ function ArchitectureScene({ playing }: { playing: boolean }) {
             >
               Portfolio Monitoring
             </motion.span>
-            <span className="text-[8px] text-black/25 font-mono">all layers</span>
+            <span className="text-[8px] text-black/60 font-mono">all layers</span>
           </div>
           <div className="flex gap-1.5">
             {["Savings", "Yield", "Auto-Invest"].map((name, i) => (
@@ -934,7 +934,7 @@ export function HowItWorks() {
           transition={{ duration: 0.7, ease: [0.23, 1, 0.32, 1] }}
           className="mb-12 md:mb-16"
         >
-          <p className="text-[10px] font-bold tracking-[0.25em] uppercase text-black/30 mb-5">
+          <p className="text-[10px] font-bold tracking-[0.25em] uppercase text-black/60 mb-5">
             How Nester Works
           </p>
           <h2
@@ -968,7 +968,7 @@ export function HowItWorks() {
             </div>
             <div className="flex-1 flex items-center justify-center">
               <div className="flex items-center gap-1.5 bg-black/[0.05] border border-black/[0.07] rounded-lg px-4 py-1.5">
-                <span className="text-[9px] tracking-wider text-black/25 uppercase font-medium">nester.finance</span>
+                <span className="text-[9px] tracking-wider text-black/60 uppercase font-medium">nester.finance</span>
               </div>
             </div>
             <AnimatePresence mode="wait">
@@ -984,7 +984,7 @@ export function HowItWorks() {
                   transition={{ duration: 1.2, repeat: Infinity }}
                   className="w-1.5 h-1.5 rounded-full bg-black inline-block"
                 />
-                <span className="text-[9px] font-bold tracking-[0.15em] uppercase text-black/30">
+                <span className="text-[9px] font-bold tracking-[0.15em] uppercase text-black/60">
                   {step.step}
                 </span>
               </motion.div>
@@ -1004,7 +1004,7 @@ export function HowItWorks() {
                   exit={{ opacity: 0, x: -12 }}
                   transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
                 >
-                  <p className="text-[9px] font-bold tracking-[0.22em] uppercase text-black/25 mb-5">
+                  <p className="text-[9px] font-bold tracking-[0.22em] uppercase text-black/60 mb-5">
                     Step {step.step}
                   </p>
                   <h3
@@ -1014,7 +1014,7 @@ export function HowItWorks() {
                     {step.headline}
                   </h3>
                   <p
-                    className="text-[13.5px] md:text-[14.5px] leading-[1.75] text-black/40 m-0 max-w-xs"
+                    className="text-[13.5px] md:text-[14.5px] leading-[1.75] text-black/65 m-0 max-w-xs"
                     style={{ fontFamily: "var(--font-inter, sans-serif)" }}
                   >
                     {step.body}
@@ -1025,10 +1025,10 @@ export function HowItWorks() {
                     transition={{ delay: 0.4 }}
                     className="mt-8 flex items-center gap-2 group cursor-pointer"
                   >
-                    <span className="text-[10px] font-bold tracking-[0.15em] uppercase text-black/30 group-hover:text-black/60 transition-colors duration-200">
+                    <span className="text-[10px] font-bold tracking-[0.15em] uppercase text-black/60 group-hover:text-black transition-colors duration-200">
                       Learn more
                     </span>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" className="text-black/25 group-hover:translate-x-0.5 transition-transform duration-200">
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" className="text-black/40 group-hover:translate-x-0.5 transition-transform duration-200">
                       <path d="M2.5 6H9.5M6.5 3L9.5 6L6.5 9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   </motion.div>
@@ -1086,8 +1086,9 @@ export function HowItWorks() {
             return (
               <button
                 key={s.id}
+                type="button"
                 onClick={() => setActive(i)}
-                className={`relative flex flex-col gap-2 px-6 py-6 text-left border-0 outline-none cursor-pointer transition-all duration-300 ${
+                className={`relative flex flex-col gap-2 px-6 py-6 text-left border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-black/50 cursor-pointer transition-all duration-300 ${
                   i < STEPS.length - 1 ? "border-r border-black/[0.07]" : ""
                 } ${i >= 3 ? "border-t border-black/[0.07] lg:border-t-0" : ""} ${
                   isActive ? "bg-white/50" : "hover:bg-white/25"
@@ -1103,14 +1104,14 @@ export function HowItWorks() {
                 />
                 <span
                   className={`text-[8px] font-bold tracking-[0.22em] uppercase transition-colors duration-200 ${
-                    isActive ? "text-black/50" : "text-black/20"
+                    isActive ? "text-black/75" : "text-black/60"
                   }`}
                 >
                   {s.step}
                 </span>
                 <p
                   className={`text-[13px] md:text-[14px] font-semibold m-0 leading-snug transition-colors duration-200 ${
-                    isActive ? "text-black/85" : "text-black/25"
+                    isActive ? "text-black/90" : "text-black/60"
                   }`}
                   style={{ fontFamily: "var(--font-space-grotesk, sans-serif)" }}
                 >
@@ -1118,7 +1119,7 @@ export function HowItWorks() {
                 </p>
                 <p
                   className={`text-[11px] m-0 leading-relaxed hidden md:block transition-colors duration-200 ${
-                    isActive ? "text-black/35" : "text-black/12"
+                    isActive ? "text-black/70" : "text-black/60"
                   }`}
                   style={{ fontFamily: "var(--font-inter, sans-serif)" }}
                 >
