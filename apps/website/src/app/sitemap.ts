@@ -16,9 +16,21 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: route === '' ? 1 : 0.8,
   }));
 
+  // Legal pages — change infrequently
+  const legalPages = [
+    '/terms',
+    '/privacy',
+    '/risk',
+  ].map((route) => ({
+    url: `${BASE_URL}${route}`,
+    lastModified: new Date(),
+    changeFrequency: 'yearly' as const,
+    priority: 0.5,
+  }));
+
   // Doc pages
   const docPages: MetadataRoute.Sitemap = [];
-  
+
   docsNav.forEach((section) => {
     if (section.children) {
       section.children.forEach((child) => {
@@ -32,5 +44,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     }
   });
 
-  return [...staticPages, ...docPages];
+  return [...staticPages, ...legalPages, ...docPages];
 }

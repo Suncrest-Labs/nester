@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 
@@ -12,7 +13,7 @@ interface CookieState {
 export function CookieConsent() {
     const [isVisible, setIsVisible] = React.useState(false);
     const [showPreferences, setShowPreferences] = React.useState(false);
-    
+
     const [preferences, setPreferences] = React.useState<CookieState>({
         necessary: true,
         analytics: false,
@@ -86,8 +87,8 @@ export function CookieConsent() {
                         exit={{ opacity: 0, y: 20, scale: 0.95 }}
                         transition={{ duration: 0.3 }}
                         className={`fixed bottom-4 left-4 right-4 z-[100] bg-white rounded-[20px] shadow-2xl border border-border/10 overflow-hidden ${
-                            showPreferences 
-                                ? "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bottom-auto right-auto w-[90%] max-w-md max-h-[90vh] overflow-y-auto m-0 rounded-2xl" 
+                            showPreferences
+                                ? "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bottom-auto right-auto w-[90%] max-w-md max-h-[90vh] overflow-y-auto m-0 rounded-2xl"
                                 : "sm:left-auto sm:right-6 sm:bottom-6 sm:w-full sm:max-w-[420px]"
                         }`}
                     >
@@ -95,7 +96,7 @@ export function CookieConsent() {
                             <div className="p-5 sm:p-6 flex flex-col gap-6">
                                 <p id="cookie-banner-title" className="text-[15px] text-[#111827] leading-relaxed font-sans">
                                     We use cookies to enhance your user experience, provide personalised content and analyse traffic.{" "}
-                                    <a href="#" className="underline decoration-1 underline-offset-2 hover:text-nester-blue transition-colors">Cookie Policy</a>
+                                    <Link href="/privacy" className="underline decoration-1 underline-offset-2 hover:text-nester-blue transition-colors">Privacy policy</Link>
                                 </p>
 
                                 <div className="flex flex-col sm:flex-row items-center gap-3">
@@ -146,7 +147,7 @@ export function CookieConsent() {
                                             <h3 className="font-semibold text-foreground">Analytics Cookies</h3>
                                             <p className="text-sm text-muted-foreground mt-1">Help us improve the website by understanding how you interact with it.</p>
                                         </div>
-                                        <button 
+                                        <button
                                             type="button"
                                             role="switch"
                                             aria-checked={preferences.analytics}
@@ -158,13 +159,13 @@ export function CookieConsent() {
                                     </div>
                                 </div>
                                 <div className="p-6 bg-muted/30 border-t border-border/10 flex flex-col sm:flex-row gap-3">
-                                    <Button 
+                                    <Button
                                         onClick={handleSavePreferences}
                                         className="w-full sm:flex-1 bg-[#111827] hover:bg-black text-white rounded-full h-11 font-medium"
                                     >
                                         Save Preferences
                                     </Button>
-                                    <Button 
+                                    <Button
                                         onClick={handleAcceptAll}
                                         variant="outline"
                                         className="w-full sm:flex-1 rounded-full h-11 font-medium"

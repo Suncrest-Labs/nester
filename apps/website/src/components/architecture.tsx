@@ -67,14 +67,14 @@ export function Architecture() {
             className="mb-16 md:mb-24 text-center md:text-left flex flex-col md:flex-row md:items-end justify-between gap-8"
           >
              <div className="max-w-xl">
-                <p style={{ fontFamily: "'DM Mono', monospace", letterSpacing: "0.2em" }} className="text-[10px] text-black/40 uppercase m-0 mb-4">
+                <p style={{ fontFamily: "'DM Mono', monospace", letterSpacing: "0.2em" }} className="text-[10px] text-black/60 uppercase m-0 mb-4">
                   What we are building
                 </p>
                 <h2 style={{ fontFamily: "'Playfair Display', serif" }} className="text-[2.2rem] md:text-[3.4rem] font-normal text-[#111] leading-[1.1] tracking-tight m-0">
                   The <span className="italic font-semibold">Stack.</span>
                 </h2>
              </div>
-             <p style={{ fontFamily: "'DM Sans', sans-serif" }} className="text-black/40 text-[15px] md:text-[16px] leading-[1.6] max-w-sm m-0 md:pb-2">
+             <p style={{ fontFamily: "'DM Sans', sans-serif" }} className="text-black/60 text-[15px] md:text-[16px] leading-[1.6] max-w-sm m-0 md:pb-2">
                 A vertically integrated architecture designed to make global decentralized finance feel like a local savings account.
              </p>
           </motion.div>
