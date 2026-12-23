@@ -8,7 +8,6 @@ export const TOFIXED_BASELINE: Record<string, number> = {
   "app/dashboard/client-page.tsx": 3,
   "app/dashboard/history/client-page.tsx": 1,
   "app/portfolio/client-page.tsx": 8,
-  "app/savings/page.tsx": 5,
   "app/savings/shared/[token]/client-page.tsx": 1,
   "app/stocks/client-page.tsx": 14,
   "app/vaults/[id]/client-page.tsx": 1,

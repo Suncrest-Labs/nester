@@ -787,7 +787,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
             {state !== "input" && progress && (
               <TransactionProgress
                 className="mb-4 lg:hidden"
-                progress={state === "input" ? null : progress}
+                progress={progress}
                 failed={state === "error"}
               />
             )}

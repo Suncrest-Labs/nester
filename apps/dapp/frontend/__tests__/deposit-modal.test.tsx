@@ -35,6 +35,7 @@ vi.mock("@/lib/stellar/preflight", async () => {
 });
 
 vi.mock("@/lib/stellar/transaction", () => ({
+  TX_STAGES: ["simulate", "sign", "submit", "confirmed"],
   executeVaultDeposit: vi.fn(),
   resolveDepositMinSharesOut: vi.fn(),
   previewDeposit: vi
