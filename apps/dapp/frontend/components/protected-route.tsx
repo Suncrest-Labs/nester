@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, ReactNode } from "react";
-import { useWallet } from "./wallet-provider";
-import { useRouter } from "next/navigation";
+import type { ReactNode } from "react";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 
 interface ProtectedRouteProps {
     children: ReactNode;
@@ -13,9 +12,9 @@ interface ProtectedRouteProps {
  * ProtectedRoute is a client component that guards routes behind wallet connection.
  *
  * Features:
- * - Checks if wallet is connected
- * - Redirects to home ("/") if not connected
- * - Shows fallback content (loading spinner, etc.) while redirecting
+ * - Waits while a saved wallet session is being restored
+ * - Once restore finishes without a wallet, redirects to "/?returnTo=<path>"
+ * - Shows fallback content (loading spinner, etc.) while restoring or redirecting
  * - Prevents flash of empty content
  *
  * Usage:
@@ -33,16 +32,9 @@ export function ProtectedRoute({
     children,
     fallback,
 }: ProtectedRouteProps) {
-    const { isConnected } = useWallet();
-    const router = useRouter();
+    const { isConnected } = useRequireWallet();
 
-    useEffect(() => {
-        if (!isConnected) {
-            router.push("/");
-        }
-    }, [isConnected, router]);
-
-    // While checking connection status, show fallback or null
+    // While restoring or redirecting, show fallback or null
     if (!isConnected) {
         return fallback ?? null;
     }

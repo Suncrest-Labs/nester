@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import FilterBar, { FilterState } from "@/components/history/FilterBar";
 import TransactionTable from "@/components/history/TransactionTable";
 import { exportActivityCsv, type ActivityExportRow } from "@/lib/export/csv";
 import { exportPdf } from "@/lib/export/pdf";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { useAuth } from "@/components/auth-provider";
 import { useLocale } from "@/context/locale-context";
 import { useActivitySummary } from "@/hooks/useActivitySummary";
@@ -44,19 +44,16 @@ const SUMMARY_CARDS = [
 
 export default function HistoryPage() {
   const { isConnected, user } = useWallet();
+  useRequireWallet();
   const { userId } = useAuth();
   const { locale } = useLocale();
   const { vaults } = useVaults(userId ?? undefined);
-  const router = useRouter();
 
   const vaultOptions = useMemo(
     () => vaults.map((v) => ({ id: v.id, name: `${v.currency} Vault` })),
     [vaults]
   );
 
-  useEffect(() => {
-    if (!isConnected) router.push("/");
-  }, [isConnected, router]);
 
   const [filters, setFilters] = useState<FilterState>({
     types: {},

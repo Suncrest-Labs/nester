@@ -286,6 +286,23 @@ export interface ApiPerformanceSnapshot {
   recorded_at: string;
 }
 
+/** One day's average realized APY for a protocol, in percent (12.4 = 12.4%). */
+export interface ApiProtocolYieldPoint {
+  date: string;
+  apy: number;
+}
+
+export interface ApiProtocolYieldSeries {
+  protocol: string;
+  points: ApiProtocolYieldPoint[];
+}
+
+/** GET /analytics/protocols/comparison */
+export interface ApiProtocolComparison {
+  period: "30d" | "90d";
+  protocols: ApiProtocolYieldSeries[];
+}
+
 export interface ApiTransaction {
   id: string;
   vault_id: string;
@@ -407,5 +424,14 @@ export const api = {
 
     getApy: (vaultId: string) =>
       apiFetch<Record<string, number>>(`/vaults/${vaultId}/performance/apy`),
+  },
+
+  /** Cross-protocol analytics */
+  analytics: {
+    /** Daily realized APY per protocol over the last 30 or 90 days. */
+    getProtocolComparison: (period: "30d" | "90d" = "90d") =>
+      apiFetch<ApiProtocolComparison>(
+        `/analytics/protocols/comparison?period=${period}`,
+      ),
   },
 };

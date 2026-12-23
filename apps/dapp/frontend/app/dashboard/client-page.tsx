@@ -3,8 +3,8 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { useAuth } from "@/components/auth-provider";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { motion } from "framer-motion";
 import {
@@ -374,11 +374,11 @@ function WalletBalanceTable({
 
 export default function Dashboard() {
     const { isConnected, address } = useWallet();
+    useRequireWallet();
     const { isAuthenticated, userId, isSigningIn, signIn } = useAuth();
     const { prices: tokenPrices } = useTokenPrices();
     const { formatCurrency } = useLocale();
     const t = useTranslations();
-    const router = useRouter();
     const [selectedVault, setSelectedVault] = useState<VaultWithPerf | null>(null);
     const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("1M");
     const { isOffline, lastSynced } = useOfflineStatus();
@@ -407,9 +407,6 @@ export default function Dashboard() {
 
     const positions = useMemo(() => vaults.map(vaultToPosition), [vaults]);
 
-    useEffect(() => {
-        if (!isConnected) router.push("/");
-    }, [isConnected, router]);
 
     // Auto sign-in when wallet connects and we have no token yet.
     // Fires at most once per connected address — a failure (rejected signature,

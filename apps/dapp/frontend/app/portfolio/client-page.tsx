@@ -3,12 +3,12 @@
 import { useWallet } from "@/components/wallet-provider";
 import { CopyFeedback } from "@/components/ui/copy-feedback";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { useAuth } from "@/components/auth-provider";
 import { usePortfolio, type PortfolioPosition } from "@/components/portfolio-provider";
 import { useVaults, type VaultWithPerf } from "@/hooks/useVaults";
 import { AppShell } from "@/components/app-shell";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
     RefreshCw,
@@ -25,48 +25,17 @@ import {
     Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { NETWORKS, DEFAULT_NETWORK } from "@/lib/networks";
-import { readNetworkId } from "@/lib/storageKeys";
 import { TransferModal } from "@/components/vault-action-modals";
 import { WithdrawModal } from "@/components/vault-action-modals";
 import { useTokenPrices } from "@/hooks/useTokenPrices";
 import { useNetwork } from "@/hooks/useNetwork";
-import { YieldComparisonChart, type ProtocolApyPoint, type ProtocolSnapshot } from "@/components/analytics/YieldComparisonChart";
+import { YieldComparisonChart } from "@/components/analytics/YieldComparisonChart";
+import { useProtocolComparison } from "@/hooks/useProtocolComparison";
+import { balanceWeightedApyPct, buildProtocolComparison } from "@/lib/protocol-comparison";
+import { useWalletAssets } from "@/hooks/useWalletAssets";
 import { PositionsSkeleton } from "@/components/skeletons/page-skeletons";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-function getHorizonUrl(): string {
-    // #1233: readNetworkId routes through safeStorage, so a throwing
-    // accessor (private browsing, full quota) falls back to
-    // DEFAULT_NETWORK's horizonUrl rather than an unguarded read crashing
-    // the page.
-    const saved = readNetworkId();
-    if (saved) return NETWORKS[saved].horizonUrl;
-    return DEFAULT_NETWORK.horizonUrl;
-}
-
-interface StellarBalance {
-    asset_type: "native" | "credit_alphanum4" | "credit_alphanum12";
-    asset_code?: string;
-    balance: string;
-}
-
-interface WalletAsset {
-    code: string;
-    balance: number;
-}
-
-async function fetchWalletAssets(address: string): Promise<WalletAsset[]> {
-    const res = await fetch(`${getHorizonUrl()}/accounts/${address}`);
-    if (res.status === 404) return [];
-    if (!res.ok) throw new Error(`Horizon error: ${res.status}`);
-    const data = await res.json();
-    return (data.balances ?? []).map((b: StellarBalance) => ({
-        code: b.asset_type === "native" ? "XLM" : (b.asset_code ?? "?"),
-        balance: parseFloat(b.balance),
-    })).sort((a: WalletAsset, b: WalletAsset) => b.balance - a.balance);
-}
 
 function truncAddr(addr: string) {
     return `${addr.slice(0, 6)}…${addr.slice(-6)}`;
@@ -110,6 +79,7 @@ const TX_ICONS = {
 
 export default function PortfolioPage() {
     const { isConnected, address } = useWallet();
+    useRequireWallet();
     const { userId } = useAuth();
     
     // Live API hooks
@@ -137,10 +107,7 @@ export default function PortfolioPage() {
 
     const { prices: tokenPrices } = useTokenPrices();
     const { currentNetwork } = useNetwork();
-    const router = useRouter();
 
-    const [walletAssets, setWalletAssets] = useState<WalletAsset[]>([]);
-    const [loading, setLoading] = useState(false);
     const [hideBalances, setHideBalances] = useState(false);
     const { copy, status: copyStatus } = useCopyToClipboard();
     const copied = copyStatus === "copied";
@@ -148,71 +115,29 @@ export default function PortfolioPage() {
     const [withdrawPos, setWithdrawPos] = useState<PortfolioPosition | null>(null);
     const [transferPos, setTransferPos] = useState<PortfolioPosition | null>(null);
 
-    useEffect(() => {
-        if (!isConnected) router.push("/");
-    }, [isConnected, router]);
 
-    const loadAssets = useCallback(async () => {
-        if (!address) return;
-        setLoading(true);
-        try {
-            setWalletAssets(await fetchWalletAssets(address));
-        } catch { /* ignore */ }
-        finally { setLoading(false); }
-    }, [address]);
-
-    useEffect(() => { loadAssets(); }, [loadAssets]);
+    const {
+        assets: walletAssets,
+        isFetching: loading,
+        error: assetsError,
+        refetch: refetchAssets,
+    } = useWalletAssets(address, currentNetwork.id);
+    const loadAssets = () => void refetchAssets();
 
     const copyAddress = () => {
         if (address) void copy(address);
     };
 
-    // ── Yield comparison data derived from positions ──────────────────────────
-    const { compareHistory, compareSnapshots } = useMemo((): {
-        compareHistory: ProtocolApyPoint[];
-        compareSnapshots: ProtocolSnapshot[];
-    } => {
-        const protocols = ["Blend", "Nester"];
-        const totalVault = positions.reduce((s, p) => s + p.currentValue, 0);
-
-        // Build 30 days of synthetic APY history seeded from position APYs
-        const today = new Date();
-        const nesterApy = positions.length
-            ? positions.reduce((s, p) => s + (p.apy ?? 0), 0) / positions.length
-            : 0.12;
-
-        const baseApys: Record<string, number> = {
-            Blend: 0.124,
-            Nester: nesterApy,
-        };
-
-        const history: ProtocolApyPoint[] = Array.from({ length: 30 }, (_, i) => {
-            const d = new Date(today);
-            d.setDate(d.getDate() - (29 - i));
-            const point: ProtocolApyPoint = { date: d.toISOString().slice(0, 10) };
-            protocols.forEach((p) => {
-                const jitter = (Math.sin(i * 0.4 + p.length) * 0.015);
-                point[p] = parseFloat(((baseApys[p] + jitter) * 100).toFixed(2));
-            });
-            return point;
-        });
-
-        const snapshots: ProtocolSnapshot[] = protocols.map((protocol) => {
-            const base = baseApys[protocol] * 100;
-            const posAlloc = protocol === "Nester" && totalVault > 0
-                ? 100
-                : undefined;
-            return {
-                protocol,
-                currentApy: parseFloat(base.toFixed(1)),
-                avg30d: parseFloat((base * 0.97).toFixed(1)),
-                trend7d: parseFloat(((Math.random() - 0.45) * 2).toFixed(1)),
-                allocationPct: posAlloc,
-            };
-        });
-
+    // ── Yield comparison: realized APY per protocol from the API ──────────────
+    const protocolComparison = useProtocolComparison(isConnected && activeTab === "compare");
+    const { compareHistory, compareSnapshots } = useMemo(() => {
+        if (!protocolComparison.data) return { compareHistory: [], compareSnapshots: [] };
+        const { history, snapshots } = buildProtocolComparison(
+            protocolComparison.data,
+            balanceWeightedApyPct(positions),
+        );
         return { compareHistory: history, compareSnapshots: snapshots };
-    }, [positions]);
+    }, [protocolComparison.data, positions]);
 
     if (!isConnected) return null;
 
@@ -302,6 +227,23 @@ export default function PortfolioPage() {
                     ))}
                 </div>
             </motion.div>
+
+            {assetsError && (
+                <div
+                    role="alert"
+                    className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-red-500/20 bg-red-500/[0.04] px-4 py-3"
+                >
+                    <p className="text-sm text-red-600 dark:text-red-400">{assetsError}</p>
+                    <button
+                        type="button"
+                        onClick={loadAssets}
+                        disabled={loading}
+                        className="rounded-lg border border-black/10 dark:border-white/10 px-3 py-1 text-xs font-semibold text-black dark:text-white disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-black"
+                    >
+                        {loading ? "Retrying…" : "Retry"}
+                    </button>
+                </div>
+            )}
 
             {/* Wallet balances — compact row */}
             {walletAssets.length > 0 && (
@@ -522,7 +464,9 @@ export default function PortfolioPage() {
                         <YieldComparisonChart
                             history={compareHistory}
                             snapshots={compareSnapshots}
-                            loading={false}
+                            loading={protocolComparison.isPending}
+                            error={protocolComparison.isError ? "Couldn't load the protocol comparison." : null}
+                            onRetry={() => void protocolComparison.refetch()}
                         />
                     </motion.div>
                 )}

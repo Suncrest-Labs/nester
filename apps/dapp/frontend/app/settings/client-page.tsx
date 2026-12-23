@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { User, Bell, Globe, Monitor } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { useWallet } from "@/components/wallet-provider";
+import { useRequireWallet } from "@/hooks/useRequireWallet";
 import { SessionsSection } from "@/components/settings/sessions-section";
 import { cn } from "@/lib/utils";
 import { useLocale, useTranslations } from "@/context/locale-context";
@@ -173,15 +173,12 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 
 export default function SettingsPage() {
   const { isConnected, address } = useWallet();
-  const router = useRouter();
+  useRequireWallet();
   const [activeTab, setActiveTab] = useState<Tab>("profile");
   const { locale, setLocale } = useLocale();
   const t = useTranslations();
 
 
-  useEffect(() => {
-    if (!isConnected) router.push("/");
-  }, [isConnected, router]);
 
   if (!isConnected) return null;
 
