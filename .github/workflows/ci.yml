@@ -11,7 +11,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [dev, main]
+    branches: [dev, main, 'ci-test/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -44,7 +44,7 @@ jobs:
         with:
           # On push events compare against the previous commit; on PRs this
           # defaults to the merge base.
-          base: ${{ github.event_name == 'push' && github.event.before || '' }}
+          base: dev
           filters: .github/path-filters.yml
 
   website:
@@ -90,6 +90,12 @@ jobs:
 
       - name: Test
         run: pnpm --filter @nester/dapp run test:coverage
+
+      - name: Full lint and types on the changed files
+        if: "!cancelled()"
+        run: |
+          pnpm --filter @nester/dapp exec tsc --noEmit -p . | grep -E "dashboard/client-page|portfolio/aggregate|useVaultPositions|useTokenPrices|dashboard-metrics|portfolio-aggregate" && exit 1
+          pnpm --filter @nester/dapp exec eslint app/dashboard/client-page.tsx lib/portfolio hooks/useVaultPositions.ts hooks/useTokenPrices.ts __tests__/dashboard-metrics.test.tsx __tests__/portfolio-aggregate.test.ts
 
   # Browser-level tests for the dapp. Split from dapp-frontend because it needs
   # a browser download and boots a dev server, so it is materially slower than
