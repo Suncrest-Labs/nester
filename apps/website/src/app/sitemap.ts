@@ -1,7 +1,6 @@
 import { MetadataRoute } from 'next';
 import { docsNav } from './docs/content';
-
-const BASE_URL = 'https://nester.finance';
+import { SITE_URL } from '@/lib/site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   // Static pages
@@ -10,7 +9,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/docs',
     '/security',
   ].map((route) => ({
-    url: `${BASE_URL}${route}`,
+    url: `${SITE_URL}${route}`,
     lastModified: new Date(),
     changeFrequency: 'weekly' as const,
     priority: route === '' ? 1 : 0.8,
@@ -23,7 +22,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     if (section.children) {
       section.children.forEach((child) => {
         docPages.push({
-          url: `${BASE_URL}/docs/${child.slug}`,
+          url: `${SITE_URL}/docs/${child.slug}`,
           lastModified: new Date(),
           changeFrequency: 'monthly' as const,
           priority: 0.6,
