@@ -303,6 +303,51 @@ export interface ApiProtocolComparison {
   protocols: ApiProtocolYieldSeries[];
 }
 
+/**
+ * GET /analytics/me — the connected user's portfolio analytics.
+ *
+ * The Go backend serializes monetary fields as strings to preserve decimal
+ * precision; rates and percentages are plain numbers. Callers convert the
+ * string amounts with `Number(...)` at the point of display.
+ */
+export interface ApiUserAnalytics {
+  daily_snapshots: {
+    date: string;
+    total_balance_usd: string;
+    yield_earned_usd: string;
+  }[];
+  vault_monthly_yield: {
+    vault_id: string;
+    vault_name: string;
+    month: string;
+    yield_usd: string;
+  }[];
+  current_allocation: {
+    protocol: string;
+    allocation_pct: number;
+    balance_usd: string;
+    apy: number;
+  }[];
+  performance_metrics: {
+    total_yield_earned: string;
+    yield_change_pct: number;
+    best_vault_name: string;
+    best_vault_apy: number;
+    average_apy: number;
+    total_deposited: string;
+    total_withdrawn: string;
+    net_position: string;
+  };
+  vaults: {
+    id: string;
+    name: string;
+    balance_usd: string;
+    apy: number;
+    yield_earned: string;
+    lock_period_days: number;
+  }[];
+}
+
 export interface ApiTransaction {
   id: string;
   vault_id: string;
@@ -428,6 +473,19 @@ export const api = {
 
   /** Cross-protocol analytics */
   analytics: {
+    /**
+     * The connected user's portfolio analytics over a date range. Resolves the
+     * user from the session token — no user id is passed. `from`/`to` are
+     * YYYY-MM-DD and default server-side (last 30 days) when omitted.
+     */
+    getMine: (params: { from?: string; to?: string } = {}) => {
+      const query = new URLSearchParams();
+      if (params.from) query.set("from", params.from);
+      if (params.to) query.set("to", params.to);
+      const qs = query.toString();
+      return apiFetch<ApiUserAnalytics>(`/analytics/me${qs ? `?${qs}` : ""}`);
+    },
+
     /** Daily realized APY per protocol over the last 30 or 90 days. */
     getProtocolComparison: (period: "30d" | "90d" = "90d") =>
       apiFetch<ApiProtocolComparison>(
