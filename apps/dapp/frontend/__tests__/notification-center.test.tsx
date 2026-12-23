@@ -1,11 +1,13 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import {
     NotificationsProvider,
     useNotifications,
 } from "@/components/notifications-provider";
+import { LocaleProvider } from "@/context/locale-context";
 import { NotificationBell } from "@/components/notification-bell";
 import NotificationsPage from "@/app/notifications/client-page";
 import {
@@ -44,6 +46,17 @@ vi.mock("@/lib/notifications", async (importOriginal) => {
         fetchNotificationsApi: vi.fn().mockResolvedValue(actual.INITIAL_NOTIFICATIONS),
     };
 });
+
+function Providers({ children }: { children: React.ReactNode }) {
+    const [queryClient] = React.useState(() => new QueryClient());
+    return (
+        <QueryClientProvider client={queryClient}>
+            <LocaleProvider>
+                <NotificationsProvider>{children}</NotificationsProvider>
+            </LocaleProvider>
+        </QueryClientProvider>
+    );
+}
 
 function TestConsumer() {
     const {
@@ -371,9 +384,9 @@ describe("Notification Center & Preferences Suite (#870)", () => {
             mockedFetch.mockResolvedValueOnce([]);
 
             render(
-                <NotificationsProvider>
+                <Providers>
                     <NotificationsPage />
-                </NotificationsProvider>
+                </Providers>
             );
 
             await waitFor(() => {
@@ -385,9 +398,9 @@ describe("Notification Center & Preferences Suite (#870)", () => {
     describe("3. NotificationBell Component", () => {
         it("renders bell icon and opens popover on click with keyboard support", async () => {
             render(
-                <NotificationsProvider>
+                <Providers>
                     <NotificationBell />
-                </NotificationsProvider>
+                </Providers>
             );
 
             const button = screen.getByRole("button", { name: /notifications/i });
@@ -410,9 +423,9 @@ describe("Notification Center & Preferences Suite (#870)", () => {
     describe("4. NotificationsPage & Preferences UI", () => {
         it("renders stream, safety critical banner, and allows tab switching to preferences", async () => {
             render(
-                <NotificationsProvider>
+                <Providers>
                     <NotificationsPage />
-                </NotificationsProvider>
+                </Providers>
             );
 
             await waitFor(() => {
@@ -432,9 +445,9 @@ describe("Notification Center & Preferences Suite (#870)", () => {
 
         it("filters notifications by category in Stream tab", async () => {
             render(
-                <NotificationsProvider>
+                <Providers>
                     <NotificationsPage />
-                </NotificationsProvider>
+                </Providers>
             );
 
             await waitFor(() => {

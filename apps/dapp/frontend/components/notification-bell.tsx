@@ -7,20 +7,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useNotifications } from "@/components/notifications-provider";
 import { NotificationActionLink } from "@/components/notification-action-link";
-
-function formatRelativeTime(timestamp: string) {
-    const diffMs = Date.now() - new Date(timestamp).getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-
-    if (diffMin < 1) return "Just now";
-    if (diffMin < 60) return `${diffMin}m ago`;
-
-    const diffHours = Math.floor(diffMin / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-
-    const diffDays = Math.floor(diffHours / 24);
-    return `${diffDays}d ago`;
-}
+import { NotificationTime } from "@/components/notification-time";
 
 export function NotificationBell() {
     const [open, setOpen] = useState(false);
@@ -196,9 +183,10 @@ export function NotificationBell() {
                                                 {notification.message}
                                             </p>
                                             <div className="mt-2 flex items-center justify-between">
-                                                <span className="text-[11px] text-muted-foreground/80">
-                                                    {formatRelativeTime(notification.timestamp)}
-                                                </span>
+                                                <NotificationTime
+                                                    timestamp={notification.timestamp}
+                                                    className="text-[11px] text-muted-foreground/80"
+                                                />
                                                 {notification.actionUrl && (
                                                     <NotificationActionLink
                                                         href={notification.actionUrl}

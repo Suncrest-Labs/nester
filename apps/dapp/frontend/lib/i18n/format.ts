@@ -56,3 +56,56 @@ export function formatUsdcSummary(value: number | string, locale: Locale = "en")
 export function formatUsdcDetail(value: number | string, locale: Locale = "en"): string {
     return formatNumber(Number(value), locale, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
 }
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+function isTimeZone(timeZone: string): boolean {
+    try {
+        new Intl.DateTimeFormat("en-US", { timeZone });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Formats an event time: relative under 24 hours old, a date and time after
+ * that. `full` always carries the complete date and zone, for a tooltip.
+ * Omit `timeZone` to use the browser's. Returns null for an invalid date.
+ */
+export function formatTimestamp(
+    value: string,
+    { locale = "en", timeZone, now }: { locale?: Locale; timeZone?: string; now: number }
+): { label: string; full: string; iso: string } | null {
+    const date = new Date(value);
+    const time = date.getTime();
+    if (Number.isNaN(time)) return null;
+
+    const zone = timeZone && isTimeZone(timeZone) ? timeZone : undefined;
+    const clock: Intl.DateTimeFormatOptions = {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: zone,
+    };
+    const age = now - time;
+    let label: string;
+    // A minute of clock drift between server and browser still reads as "now".
+    if (age < -MINUTE_MS || age >= DAY_MS) {
+        label = formatDate(date, locale, clock);
+    } else {
+        const relative = new Intl.RelativeTimeFormat(resolveTag(locale), { numeric: "auto" });
+        if (age < MINUTE_MS) label = relative.format(0, "second");
+        else if (age < HOUR_MS) label = relative.format(-Math.floor(age / MINUTE_MS), "minute");
+        else label = relative.format(-Math.floor(age / HOUR_MS), "hour");
+    }
+
+    return {
+        label,
+        full: formatDate(date, locale, { ...clock, year: "numeric", timeZoneName: "short" }),
+        iso: date.toISOString(),
+    };
+}
