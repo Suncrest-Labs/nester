@@ -29,7 +29,6 @@ export const TOFIXED_BASELINE: Record<string, number> = {
   "components/vault-action-modals.tsx": 2,
   "components/vault/AllocationBuilder.tsx": 5,
   "components/vault/CreateVaultWizard.tsx": 3,
-  "components/vault/depositModal.tsx": 1,
   "components/vault/withdrawModal.tsx": 1,
   "components/vaults/allocation-donut.tsx": 2,
   "components/vaults/apy-chart.tsx": 1,

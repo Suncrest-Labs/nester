@@ -22,7 +22,12 @@ import { SlippageControl } from "@/components/slippage-control";
 import { applySlippage } from "@/lib/slippage";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useDepositPreflight } from "@/hooks/useDepositPreflight";
-import { addUsdcTrustline, preflightMessage } from "@/lib/stellar/preflight";
+import {
+  ESTIMATED_FEE_XLM,
+  addUsdcTrustline,
+  preflightMessage,
+} from "@/lib/stellar/preflight";
+import { maxDepositAmount, xlmReserve } from "@/lib/max-deposit";
 import { TransactionAnnouncer } from "@/components/vault/transactionAnnouncer";
 import { TransactionProgress } from "@/components/vault/transaction-progress";
 import type {
@@ -261,6 +266,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   }, [amount, balance, selectedAsset, hasDepositCap, remainingCapacity]);
 
   const {
+    account: preflightAccount,
     result: preflight,
     refresh: refreshPreflight,
     horizonUrl,
@@ -271,6 +277,24 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     amount,
     enabled: open && !!vault,
   });
+
+  // Sponsorships change the reserve, and open sell offers lock XLM on top of it.
+  const reserveEntries = preflightAccount
+    ? preflightAccount.subentryCount +
+      preflightAccount.numSponsoring -
+      preflightAccount.numSponsored
+    : 0;
+  const lockedXlm =
+    selectedAsset === "XLM" ? (preflightAccount?.sellingLiabilitiesXlm ?? 0) : 0;
+  const maxAmount = maxDepositAmount({
+    balance: balance - lockedXlm,
+    remainingCapacity,
+    asset: selectedAsset,
+    subentryCount: reserveEntries,
+  });
+  const hasMax = maxAmount !== "0";
+  const xlmKeptCopy = `${xlmReserve(reserveEntries)} XLM kept for network reserve, plus ${ESTIMATED_FEE_XLM} XLM for fees`;
+
   const [addingTrustline, setAddingTrustline] = useState(false);
   const [trustlineError, setTrustlineError] = useState("");
   const preflightBlocked = !!preflight && preflight.status !== "ready";
@@ -610,20 +634,31 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
                         </span>
                       )}
                       <button
-                        onClick={() => {
-                          const maxAmount = Math.min(
-                            balance,
-                            remainingCapacity,
-                          );
-                          setAmountInput(maxAmount.toFixed(2));
-                        }}
-                        disabled={state !== "input" && state !== "error"}
+                        onClick={() => setAmountInput(maxAmount)}
+                        disabled={
+                          !hasMax || (state !== "input" && state !== "error")
+                        }
+                        aria-describedby="deposit-max-hint"
                         className="rounded-full border border-border bg-white dark:bg-[#100F0F] px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-black/15 dark:hover:border-white/15 disabled:opacity-40"
                       >
                         Max
                       </button>
                     </div>
                   </div>
+                  <p
+                    id="deposit-max-hint"
+                    className="mt-1.5 text-xs text-muted-foreground empty:hidden"
+                  >
+                    {isVaultFull
+                      ? "Max is unavailable: this vault is full."
+                      : selectedAsset === "XLM"
+                        ? hasMax
+                          ? `${xlmKeptCopy}.`
+                          : `Max is unavailable: no XLM left to deposit (${xlmKeptCopy}).`
+                        : hasMax
+                          ? null
+                          : `Max is unavailable: you have no ${selectedAsset} to deposit.`}
+                  </p>
                   {validationError && (
                     <p className="mt-1.5 flex items-center gap-1.5 text-xs text-destructive">
                       <AlertCircle className="h-3 w-3" />

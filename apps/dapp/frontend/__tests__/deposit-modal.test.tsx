@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { DepositModal } from "@/components/vault/depositModal";
 import type { Vault as VaultType } from "@/lib/types/vault";
@@ -9,9 +9,10 @@ vi.mock("@/components/wallet-provider", () => ({
   }),
 }));
 
+const balanceMock = vi.hoisted(() => ({ value: 1000 }));
 vi.mock("@/components/portfolio-provider", () => ({
   usePortfolio: () => ({
-    getAvailableBalance: () => 1000,
+    getAvailableBalance: () => balanceMock.value,
     recordDeposit: vi.fn(),
     refreshBalances: vi.fn(),
   }),
@@ -200,7 +201,7 @@ describe("DepositModal", () => {
       fireEvent.click(maxButton);
       const input = screen.getByPlaceholderText("0.00") as HTMLInputElement;
       // remaining capacity is 10000 - 2000 = 8000, which is less than wallet balance of 1000, so it should be 1000
-      expect(input.value).toBe("1000.00");
+      expect(input.value).toBe("1000");
     });
 
     it("shows warning when vault is nearly full (80%+ utilized)", () => {
@@ -243,7 +244,45 @@ describe("DepositModal", () => {
       fireEvent.click(maxButton);
       const input = screen.getByPlaceholderText("0.00") as HTMLInputElement;
       // remaining capacity is 10000 - 8500 = 1500, wallet balance is 1000, so max should be 1000
-      expect(input.value).toBe("1000.00");
+      expect(input.value).toBe("1000");
+    });
+  });
+
+  describe("Max button (#1819)", () => {
+    const xlmVault: VaultType = { ...mockVault, supportedAssets: ["XLM"] };
+    const maxButton = () => screen.getByRole("button", { name: "Max" });
+
+    afterEach(() => {
+      balanceMock.value = 1000;
+    });
+
+    it("fills the exact balance without an over-balance error", () => {
+      balanceMock.value = 10.0051234;
+      render(<DepositModal open vault={mockVault} onClose={() => {}} />);
+      fireEvent.click(maxButton());
+      expect(screen.getByPlaceholderText("0.00")).toHaveValue("10.0051234");
+      expect(screen.queryByText(/insufficient balance/i)).toBeNull();
+    });
+
+    it("keeps the XLM reserve and fee back, and says so", () => {
+      balanceMock.value = 10;
+      render(<DepositModal open vault={xlmVault} onClose={() => {}} />);
+      expect(screen.getByText(/1 XLM kept for network reserve/)).toBeInTheDocument();
+      fireEvent.click(maxButton());
+      expect(screen.getByPlaceholderText("0.00")).toHaveValue("8.9");
+    });
+
+    it("is disabled with a reason when nothing can be deposited", () => {
+      balanceMock.value = 1;
+      const { unmount } = render(<DepositModal open vault={xlmVault} onClose={() => {}} />);
+      expect(maxButton()).toBeDisabled();
+      expect(maxButton()).toHaveAccessibleDescription(/no XLM left to deposit/);
+      unmount();
+
+      balanceMock.value = 0;
+      render(<DepositModal open vault={mockVault} onClose={() => {}} />);
+      expect(maxButton()).toBeDisabled();
+      expect(maxButton()).toHaveAccessibleDescription(/you have no USDC to deposit/);
     });
   });
 });

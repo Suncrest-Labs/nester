@@ -33,6 +33,11 @@ function spendableXlm(account: PreflightAccount): number {
   return account.xlmBalance - reserve - account.sellingLiabilitiesXlm;
 }
 
+/** Compares in whole stroops, so float noise cannot fail an exact maximum (#1819). */
+function isBelow(available: number, required: number): boolean {
+  return Math.round((required - available) * 1e7) > 0;
+}
+
 /**
  * True when the account cannot pay network fees: unfunded on this network, or
  * its spendable XLM is below the fee buffer (#1754).
@@ -65,7 +70,7 @@ export function evaluatePreflight(params: {
   }
 
   const requiredXlm = ESTIMATED_FEE_XLM + (asset === "XLM" ? amount : 0);
-  if (available < requiredXlm) {
+  if (isBelow(available, requiredXlm)) {
     return { status: "insufficient_xlm", requiredXlm, availableXlm: Math.max(available, 0) };
   }
   return { status: "ready" };
