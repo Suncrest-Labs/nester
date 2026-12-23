@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/suncrestlabs/nester/apps/api/internal/auth"
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/activity"
 	"github.com/suncrestlabs/nester/apps/api/pkg/listquery"
+	logpkg "github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
 
@@ -91,7 +93,12 @@ func (h *ActivityHandler) list(w http.ResponseWriter, r *http.Request) {
 
 	items, nextCursor, prevCursor, err := h.svc.List(r.Context(), userID, filter)
 	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
+		if errors.Is(err, listquery.ErrInvalidQuery) {
+			response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
+			return
+		}
+		logpkg.FromContext(r.Context()).Error("activity list failed", "user_id", userID, "error", err)
+		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error"))
 		return
 	}
 
