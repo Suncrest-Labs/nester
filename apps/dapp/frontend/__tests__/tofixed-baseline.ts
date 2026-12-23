@@ -5,7 +5,7 @@ guard test; reducing a count is always fine, so lower it when a site moves
 to lib/i18n/format.ts.
 */
 export const TOFIXED_BASELINE: Record<string, number> = {
-  "app/dashboard/client-page.tsx": 3,
+  "app/dashboard/client-page.tsx": 2,
   "app/dashboard/history/client-page.tsx": 1,
   "app/portfolio/client-page.tsx": 4,
   "app/savings/shared/[token]/client-page.tsx": 1,

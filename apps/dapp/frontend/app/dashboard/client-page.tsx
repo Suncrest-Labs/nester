@@ -8,6 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { motion } from "framer-motion";
 import {
+    AlertTriangle,
     ArrowDownToLine,
     ArrowUpRight,
     BarChart3,
@@ -33,6 +34,15 @@ import { useRelativeAge } from "@/hooks/useRelativeAge";
 import { useLocale, useTranslations } from "@/context/locale-context";
 import { useVaults, type VaultWithPerf } from "@/hooks/useVaults";
 import { useVaultHistory } from "@/hooks/useVaultHistory";
+import { useVaultPositions } from "@/hooks/useVaultPositions";
+import {
+    sumUsd,
+    summarizeEarnings,
+    usdValue,
+    weightedApy,
+    type EarningsSummary,
+    type PriceMap,
+} from "@/lib/portfolio/aggregate";
 import {
     SkeletonStatCard,
     SkeletonPositionsTable,
@@ -61,11 +71,29 @@ function getVaultIcon(currency: string) {
     return <Vault className="h-4 w-4" />;
 }
 
-function fmtUsd(n: number) {
-    return n.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    });
+const TWO_DECIMALS = { minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
+
+/** An em-dash for sighted users, with the reason for everyone. */
+function NoValue({ reason }: { reason: string }) {
+    return (
+        <span title={reason}>
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">{reason}</span>
+        </span>
+    );
+}
+
+/** Says that a USD total leaves out assets with no price. */
+function UnpricedNote({ count, className }: { count: number; className?: string }) {
+    const t = useTranslations();
+    if (count === 0) return null;
+    const message = t(count === 1 ? "dashboard.unpricedOne" : "dashboard.unpricedOther");
+    return (
+        <p role="status" className={cn("flex items-center gap-1.5 text-[11px]", className)}>
+            <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {message.replace("{count}", String(count))}
+        </p>
+    );
 }
 
 // Convert ApiVault → PortfolioPosition shape for the existing WithdrawModal
@@ -206,17 +234,77 @@ function SignInBanner({
     );
 }
 
+// ── Earnings breakdown ────────────────────────────────────────────────────────
+
+function EarningsBreakdown({
+    summary,
+    incomplete,
+    isLoading,
+}: {
+    summary: EarningsSummary | null;
+    incomplete: boolean;
+    isLoading: boolean;
+}) {
+    const { formatCurrency, formatNumber } = useLocale();
+    const t = useTranslations();
+
+    const earningsText = (s: EarningsSummary) => {
+        const amount = `${s.earnings > 0 ? "+" : ""}${formatCurrency(s.earnings, "USD")}`;
+        if (s.earningsPct === null) return amount;
+        const pct = formatNumber(s.earningsPct, { ...TWO_DECIMALS, signDisplay: "exceptZero" });
+        return `${amount} (${pct}%)`;
+    };
+    const rows = [
+        { key: "deposited", render: (s: EarningsSummary) => formatCurrency(s.deposited, "USD") },
+        { key: "currentValue", render: (s: EarningsSummary) => formatCurrency(s.currentValue, "USD") },
+        { key: "earnings", render: earningsText },
+    ];
+
+    return (
+        <div className="space-y-3 border-t border-black/[0.06] dark:border-white/[0.06] pt-5">
+            <dl className="space-y-3">
+                {rows.map(({ key, render }) => (
+                    <div key={key} className="flex items-center justify-between text-[13px]">
+                        <dt className="text-black/60 dark:text-white/60">{t(`dashboard.${key}`)}</dt>
+                        <dd className="font-medium text-black dark:text-white">
+                            {isLoading ? (
+                                <div className="h-4 w-16 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.06]" />
+                            ) : summary ? (
+                                render(summary)
+                            ) : (
+                                <NoValue reason={t("dashboard.unavailable")} />
+                            )}
+                        </dd>
+                    </div>
+                ))}
+            </dl>
+            {!isLoading && summary && (incomplete || summary.excluded > 0) && (
+                <p role="status" className="text-[11px] text-black/50 dark:text-white/50">
+                    {t("dashboard.positionsMissing")}
+                </p>
+            )}
+        </div>
+    );
+}
+
 // ── Positions table ───────────────────────────────────────────────────────────
 
 function PositionsTable({
     vaults,
+    prices,
+    pricesLoading,
     isLoading,
     onWithdraw,
 }: {
     vaults: VaultWithPerf[];
+    prices: PriceMap;
+    pricesLoading: boolean;
     isLoading: boolean;
     onWithdraw: (v: VaultWithPerf) => void;
 }) {
+    const { formatCurrency, formatNumber } = useLocale();
+    const t = useTranslations();
+
     if (isLoading) {
         return <SkeletonPositionsTable />;
     }
@@ -250,6 +338,8 @@ function PositionsTable({
                         const balance = parseFloat(v.current_balance) || 0;
                         const yieldEarned = parseFloat(v.yield_earned) || 0;
                         const apy = (v.performance?.apy_30d ?? 0) * 100;
+                        const currency = v.currency.toUpperCase();
+                        const balanceUsd = usdValue(balance, v.currency, prices);
                         return (
                             <tr key={v.id} className="border-b border-black/[0.04] dark:border-white/[0.04] last:border-0">
                                 <td className="py-4 pr-6">
@@ -266,13 +356,22 @@ function PositionsTable({
                                     </div>
                                 </td>
                                 <td className="py-4 pr-6 font-mono text-[14px] text-black dark:text-white">
-                                    {fmtUsd(balance)}
+                                    {formatNumber(balance, TWO_DECIMALS)} {currency}
+                                    {!pricesLoading && (
+                                        <p className="mt-0.5 text-[11px] text-black/50 dark:text-white/50">
+                                            {balanceUsd === undefined ? (
+                                                <NoValue reason={t("dashboard.priceUnavailable")} />
+                                            ) : (
+                                                `≈ ${formatCurrency(balanceUsd, "USD")}`
+                                            )}
+                                        </p>
+                                    )}
                                 </td>
                                 <td className="py-4 pr-6 text-[14px] text-black dark:text-white">
                                     {apy.toFixed(1)}%
                                 </td>
                                 <td className="py-4 pr-6 font-mono text-[14px] text-black/60 dark:text-white/60">
-                                    +{fmtUsd(yieldEarned)}
+                                    {formatNumber(yieldEarned, { ...TWO_DECIMALS, signDisplay: "always" })} {currency}
                                 </td>
                                 <td className="py-4 pr-6">
                                     <span
@@ -314,6 +413,7 @@ function WalletBalanceTable({
     balances: Record<string, number>;
     tokenPrices: { XLM: number; USDC: number };
 }) {
+    const { formatCurrency } = useLocale();
     const assets = [
         { code: "XLM", name: "Stellar Lumens", logo: "/xlm.png", balance: balances.XLM ?? 0, price: tokenPrices.XLM },
         { code: "USDC", name: "USD Coin", logo: "/usdc.png", balance: balances.USDC ?? 0, price: tokenPrices.USDC },
@@ -361,7 +461,7 @@ function WalletBalanceTable({
                             ${asset.price.toFixed(4)}
                         </td>
                         <td className="py-4 text-right font-mono text-[14px] text-black dark:text-white">
-                            ${fmtUsd(asset.balance * asset.price)}
+                            {formatCurrency(asset.balance * asset.price, "USD")}
                         </td>
                     </tr>
                 ))}
@@ -376,8 +476,8 @@ export default function Dashboard() {
     const { isConnected, address } = useWallet();
     useRequireWallet();
     const { isAuthenticated, userId, isSigningIn, signIn } = useAuth();
-    const { prices: tokenPrices } = useTokenPrices();
-    const { formatCurrency } = useLocale();
+    const { prices: tokenPrices, loading: pricesLoading } = useTokenPrices();
+    const { formatCurrency, formatNumber } = useLocale();
     const t = useTranslations();
     const [selectedVault, setSelectedVault] = useState<VaultWithPerf | null>(null);
     const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("1M");
@@ -400,6 +500,11 @@ export default function Dashboard() {
 
     // Live data
     const { vaults, isLoading: vaultsLoading } = useVaults(userId);
+    const {
+        positions: costBases,
+        failed: failedPositions,
+        isLoading: positionsLoading,
+    } = useVaultPositions(vaults);
 
     // Wallet balances still come from portfolio-provider (Horizon direct)
     // Wallet balance section commented out — unused for now
@@ -425,27 +530,19 @@ export default function Dashboard() {
     }, [isConnected, address, isAuthenticated, isSigningIn, signIn]);
 
     // Aggregate portfolio metrics from live vaults
-    const { totalBalanceUsd, totalYield, avgApy } = useMemo(() => {
-        if (vaults.length === 0) return { totalBalanceUsd: 0, totalYield: 0, avgApy: 0 };
-        
-        // Convert each vault balance to USD using token prices
-        const totalBalanceUsd = vaults.reduce((s, v) => {
-            const balance = parseFloat(v.current_balance) || 0;
-            const currency = v.currency.toUpperCase();
-            const price = (tokenPrices as unknown as Record<string, number>)[currency] ?? 0;
-            return s + (balance * price);
-        }, 0);
-        
-        const totalYield = vaults.reduce(
-            (s, v) => s + (parseFloat(v.yield_earned) || 0),
-            0
-        );
-        const apys = vaults
-            .map((v) => v.performance?.apy_30d ?? 0)
-            .filter((a) => a > 0);
-        const avgApy = apys.length ? apys.reduce((a, b) => a + b, 0) / apys.length : 0;
-        return { totalBalanceUsd, totalYield, avgApy };
-    }, [vaults, tokenPrices]);
+    const { balance, yieldEarned, apy } = useMemo(
+        () => ({
+            balance: sumUsd(vaults, (v) => v.current_balance, tokenPrices),
+            yieldEarned: sumUsd(vaults, (v) => v.yield_earned, tokenPrices),
+            apy: weightedApy(vaults, tokenPrices),
+        }),
+        [vaults, tokenPrices]
+    );
+    const earnings = useMemo(
+        () => summarizeEarnings(costBases, tokenPrices),
+        [costBases, tokenPrices]
+    );
+    const totalsLoading = vaultsLoading || pricesLoading;
 
     const vaultIds = useMemo(() => vaults.map((v) => v.id), [vaults]);
 
@@ -502,7 +599,7 @@ export default function Dashboard() {
             >
                 {/* Left — balance + stats */}
                 <div className="p-8 lg:p-10 flex flex-col justify-between">
-                    {vaultsLoading ? (
+                    {totalsLoading ? (
                         <div className="space-y-3">
                             <div className="h-10 w-40 animate-pulse rounded-md bg-black/[0.06] dark:bg-white/[0.06]" />
                             <div className="h-3 w-24 animate-pulse rounded-md bg-black/[0.06] dark:bg-white/[0.06]" />
@@ -511,10 +608,14 @@ export default function Dashboard() {
                         <div>
                             <p className="text-[42px] font-light leading-none text-black dark:text-white tracking-[-0.02em]" aria-live="polite">
                                 <LiveValue label={t("dashboard.totalBalance")}>
-                                    {formatCurrency(totalBalanceUsd, "USD")}
+                                    {formatCurrency(balance.total, "USD")}
                                 </LiveValue>
                             </p>
                             <p className="mt-2 text-[12px] text-black/35 dark:text-white/35 tracking-wide">{t("dashboard.totalBalance")}</p>
+                            <UnpricedNote
+                                count={balance.unpriced.length}
+                                className="mt-1.5 text-amber-700 dark:text-amber-400"
+                            />
                             {balanceAge && (
                                 <p className="mt-1.5 text-[11px] text-black/25 dark:text-white/25" data-testid="balance-last-updated">
                                     Last updated {balanceAge}
@@ -523,26 +624,49 @@ export default function Dashboard() {
                         </div>
                     )}
                     <div className="mt-8 space-y-5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between" title={t("dashboard.positionApyHint")}>
                             <span className="text-[13px] text-black/60 dark:text-white/60">Position APY</span>
-                            {vaultsLoading ? (
+                            {totalsLoading ? (
                                 <div className="h-4 w-12 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.06]" />
                             ) : (
                                 <span className="text-[13px] font-medium text-black dark:text-white">
-                                    {(avgApy * 100).toFixed(2)}%
+                                    {apy === null ? (
+                                        <NoValue
+                                            reason={t(
+                                                balance.unpriced.length > 0
+                                                    ? "dashboard.priceUnavailable"
+                                                    : "dashboard.noFundedPositions"
+                                            )}
+                                        />
+                                    ) : (
+                                        `${formatNumber(apy * 100, TWO_DECIMALS)}%`
+                                    )}
                                 </span>
                             )}
                         </div>
                         <div className="flex items-center justify-between">
                             <span className="text-[13px] text-black/40 dark:text-white/40">{t("dashboard.totalYieldEarned")}</span>
-                            {vaultsLoading ? (
+                            {totalsLoading ? (
                                 <div className="h-4 w-16 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.06]" />
                             ) : (
                                 <span className="text-[13px] font-medium text-black dark:text-white">
-                                    {formatCurrency(totalYield, "USD")}
+                                    {formatCurrency(yieldEarned.total, "USD")}
                                 </span>
                             )}
                         </div>
+                        {!totalsLoading && (
+                            <UnpricedNote
+                                count={yieldEarned.unpriced.length}
+                                className="!mt-1.5 justify-end text-black/50 dark:text-white/50"
+                            />
+                        )}
+                        {vaults.length > 0 && (
+                            <EarningsBreakdown
+                                summary={earnings}
+                                incomplete={failedPositions > 0}
+                                isLoading={positionsLoading || pricesLoading}
+                            />
+                        )}
                     </div>
                 </div>
 
@@ -609,6 +733,8 @@ export default function Dashboard() {
                 <div className="px-8 pb-8 pt-6">
                     <PositionsTable
                         vaults={vaults}
+                        prices={tokenPrices}
+                        pricesLoading={pricesLoading}
                         isLoading={vaultsLoading && isAuthenticated}
                         onWithdraw={setSelectedVault}
                     />
