@@ -297,28 +297,28 @@ export function Footer() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("open-cookie-consent"))}
-            className="text-[11px] font-mono text-black/60 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Preferences
           </button>
           <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/60 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
+            href="/terms"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Terms
           </Link>
           <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/60 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
+            href="/privacy"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Privacy
           </Link>
           <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/60 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
+            href="/risk"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Risk
           </Link>
