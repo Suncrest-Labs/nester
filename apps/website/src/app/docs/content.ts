@@ -882,6 +882,43 @@ pub struct YieldSource {
 
 The Nester backend is built with **Go + Chi router**, serving as the API gateway between the frontend and blockchain/external services.
 
+> **Hosted API status:** The hosted API is not public yet. These examples target a local API started with \`make run\` or a self-hosted instance.
+
+Set the base URL and bearer token before running the examples. Replace the token with the \`access_token\` returned by \`POST /api/v1/auth/verify\`.
+
+\`\`\`bash
+export NESTER_API=\${NESTER_API:-http://localhost:8080}
+export TOKEN="<access_token>"
+\`\`\`
+
+## Authentication
+
+Most \`/api/v1/\` routes require a bearer token. The challenge and verify routes are public:
+
+1. Send \`POST /api/v1/auth/challenge\` with your Stellar \`wallet_address\`.
+2. Sign the returned \`data.challenge\` with that wallet.
+3. Send \`POST /api/v1/auth/verify\` with \`wallet_address\`, the signed \`challenge\`, its \`signature\`, and a \`device_fingerprint\`.
+4. Read \`data.access_token\` from the verify response and use it as \`Authorization: Bearer $TOKEN\`.
+
+\`\`\`bash
+curl -X POST "$NESTER_API/api/v1/auth/challenge" \\
+  -H "Content-Type: application/json" \\
+  -d '{"wallet_address":"<your Stellar public key>"}'
+\`\`\`
+
+After signing the challenge with your wallet, verify it:
+
+\`\`\`bash
+curl -X POST "$NESTER_API/api/v1/auth/verify" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "wallet_address": "<your Stellar public key>",
+    "signature": "<wallet signature>",
+    "challenge": "<challenge returned above>",
+    "device_fingerprint": "<stable client-generated identifier>"
+  }'
+\`\`\`
+
 ## Base Configuration
 
 \`\`\`go
@@ -935,33 +972,51 @@ func main() {
 
 ## API Response Envelope
 
-All API responses follow a consistent envelope:
+Most API responses use this envelope:
 
 \`\`\`go
-type APIResponse struct {
+type Response struct {
     Success bool        \`json:"success"\`
-    Data    interface{} \`json:"data,omitempty"\`
-    Error   *APIError   \`json:"error,omitempty"\`
+    Data    interface{} \`json:"data"\`
+    Error   *ErrorBody  \`json:"error,omitempty"\`
     Meta    *Meta       \`json:"meta,omitempty"\`
 }
 
-type APIError struct {
-    Code    string \`json:"code"\`
-    Message string \`json:"message"\`
+type ErrorBody struct {
+    Code      string \`json:"code"\`
+    Message   string \`json:"message"\`
+    RequestID string \`json:"request_id,omitempty"\`
+    Retryable bool   \`json:"retryable"\`
+}
+
+type Meta struct {
+    Page       int    \`json:"page,omitempty"\`
+    PerPage    int    \`json:"per_page,omitempty"\`
+    TotalCount int    \`json:"total_count,omitempty"\`
+    TotalPages int    \`json:"total_pages,omitempty"\`
+    NextCursor string \`json:"next_cursor,omitempty"\`
+    PrevCursor string \`json:"prev_cursor,omitempty"\`
 }
 
 // Example success response
 {
     "success": true,
-    "data": { "vault_id": "abc-123", "shares": 1000 }
+    "data": { "id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10" }
 }
 
 // Example error response
 {
     "success": false,
-    "error": { "code": "INSUFFICIENT_BALANCE", "message": "Not enough USDC" }
+    "data": null,
+    "error": {
+        "code": "VALIDATION_ERROR",
+        "message": "amount must be greater than zero",
+        "retryable": false
+    }
 }
 \`\`\`
+
+\`GET /api/v1/activity\` is an exception: it returns \`data\`, \`nextCursor\`, and \`prevCursor\` at the top level without the \`success\` envelope.
 `,
     },
 
@@ -971,10 +1026,12 @@ type APIError struct {
 
 ## GET /api/v1/vaults
 
-List all available vaults with current APY and TVL.
+List the authenticated user's vaults. The \`userId\` query parameter must match the user in the bearer token. Set \`USER_ID\` to that account's UUID.
 
 \`\`\`bash
-curl https://api.nester.finance/api/v1/vaults
+export USER_ID="<your user UUID>"
+curl "$NESTER_API/api/v1/vaults?userId=$USER_ID" \\
+  -H "Authorization: Bearer $TOKEN"
 \`\`\`
 
 \`\`\`json
@@ -982,43 +1039,51 @@ curl https://api.nester.finance/api/v1/vaults
     "success": true,
     "data": [
         {
-            "id": "vault_conservative_01",
-            "name": "Conservative",
-            "type": "conservative",
-            "apy": 7.2,
-            "tvl": 250000,
-            "total_depositors": 45,
+            "id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+            "user_id": "8c7d86f0-0b73-45cd-95f3-c5b9bf10e4a7",
+            "contract_address": "C...",
+            "total_deposited": "6000",
+            "current_balance": "6250.5",
+            "currency": "USDC",
             "status": "active",
+            "yield_earned": "250.5",
+            "fees_paid": "0",
+            "harvest_frequency": "daily",
             "allocations": [
-                { "source": "Blend", "percentage": 100, "apy": 7.0 }
-            ]
-        },
-        {
-            "id": "vault_balanced_01",
-            "name": "Balanced",
-            "type": "balanced",
-            "apy": 9.5,
-            "tvl": 580000,
-            "total_depositors": 120,
-            "status": "active",
-            "allocations": [
-                { "source": "Blend", "percentage": 100, "apy": 8.5 }
-            ]
+                {
+                    "id": "2b8f4d6a-1c3e-4a7b-9d5f-6e2a8c0b4f31",
+                    "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+                    "protocol": "Blend",
+                    "amount": "2400",
+                    "apy": "8.5",
+                    "status": "active",
+                    "allocated_at": "2026-01-15T10:30:00Z"
+                }
+            ],
+            "created_at": "2026-01-15T10:30:00Z",
+            "updated_at": "2026-06-02T12:00:00Z"
         }
-    ]
+    ],
+    "meta": {
+        "page": 1,
+        "per_page": 20,
+        "total_count": 1,
+        "total_pages": 1
+    }
 }
 \`\`\`
 
-## GET /api/v1/vaults/:id/allocations
+## GET /api/v1/vaults/{id}/allocations
 
-Get detailed allocation breakdown for a specific vault.
+Get the allocation breakdown for a vault you own. The \`{id}\` is a vault UUID owned by the authenticated user; a syntactically valid but unknown UUID returns 404.
 
 ## POST /api/v1/vaults/{id}/deposit
 
-Prepare and record a deposit to a vault.
+Record a deposit to a vault you own. If on-chain deposit verification is configured, include the submitted transaction's \`tx_hash\`.
 
 \`\`\`bash
-curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/deposit \\
+curl -X POST "$NESTER_API/api/v1/vaults/3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10/deposit" \\
+  -H "Authorization: Bearer $TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{
     "amount": "1000.00",
@@ -1030,21 +1095,22 @@ curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/deposit 
 {
     "success": true,
     "data": {
-        "id": "vault_balanced_01",
+        "id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
         "user_id": "8c7d86f0-0b73-45cd-95f3-c5b9bf10e4a7",
-        "contract_address": "CB...",
-        "total_deposited": "6000.000000",
-        "current_balance": "6250.500000",
+        "contract_address": "C...",
+        "total_deposited": "7000",
+        "current_balance": "7250.5",
         "currency": "USDC",
         "status": "active",
-        "yield_earned": "250.500000",
-        "fees_paid": "0.000000",
+        "yield_earned": "250.5",
+        "fees_paid": "0",
+        "harvest_frequency": "daily",
         "allocations": [
             {
-                "id": "alloc_01_uuid",
-                "vault_id": "vault_balanced_01",
+                "id": "2b8f4d6a-1c3e-4a7b-9d5f-6e2a8c0b4f31",
+                "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
                 "protocol": "Blend",
-                "amount": "2400.00",
+                "amount": "2400",
                 "apy": "8.5",
                 "status": "active",
                 "allocated_at": "2026-01-15T10:30:00Z"
@@ -1058,10 +1124,11 @@ curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/deposit 
 
 ## POST /api/v1/vaults/{id}/withdraw
 
-Prepare and record a withdrawal from a vault.
+Record a withdrawal from a vault you own. If on-chain withdrawal verification is configured, include the submitted transaction's \`tx_hash\`.
 
 \`\`\`bash
-curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/withdraw \\
+curl -X POST "$NESTER_API/api/v1/vaults/3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10/withdraw" \\
+  -H "Authorization: Bearer $TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{
     "amount": "500.00",
@@ -1073,15 +1140,27 @@ curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/withdraw
 {
     "success": true,
     "data": {
-        "id": "vault_balanced_01",
+        "id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
         "user_id": "8c7d86f0-0b73-45cd-95f3-c5b9bf10e4a7",
-        "contract_address": "CB...",
-        "total_deposited": "5500.000000",
-        "current_balance": "5750.500000",
+        "contract_address": "C...",
+        "total_deposited": "6500",
+        "current_balance": "6750.5",
         "currency": "USDC",
         "status": "active",
-        "yield_earned": "250.500000",
-        "fees_paid": "0.000000",
+        "yield_earned": "250.5",
+        "fees_paid": "0",
+        "harvest_frequency": "daily",
+        "allocations": [
+            {
+                "id": "2b8f4d6a-1c3e-4a7b-9d5f-6e2a8c0b4f31",
+                "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+                "protocol": "Blend",
+                "amount": "2400",
+                "apy": "8.5",
+                "status": "active",
+                "allocated_at": "2026-01-15T10:30:00Z"
+            }
+        ],
         "created_at": "2026-01-15T10:30:00Z",
         "updated_at": "2026-06-02T12:00:00Z"
     }
@@ -1099,8 +1178,8 @@ curl -X POST https://api.nester.finance/api/v1/vaults/vault_balanced_01/withdraw
 Get aggregated portfolio summary and positions for the authenticated user.
 
 \`\`\`bash
-curl https://api.nester.finance/api/v1/portfolio/summary \\
-  -H "Authorization: Bearer <token>"
+curl "$NESTER_API/api/v1/portfolio/summary" \\
+  -H "Authorization: Bearer $TOKEN"
 \`\`\`
 
 \`\`\`json
@@ -1112,12 +1191,12 @@ curl https://api.nester.finance/api/v1/portfolio/summary \\
         "total_yield_earned_usdc": "250.500000",
         "positions": [
             {
-                "vault_id": "vault_balanced_01",
-                "vault_name": "Balanced",
-                "deposited": "5000.000000",
-                "current_value": "5250.500000",
-                "shares": "0.000000",
-                "apy_7d": "9.500000"
+                "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+                "vault_name": "C...",
+                "deposited": "5000",
+                "current_value": "5250.5",
+                "shares": "0",
+                "apy_7d": "8.5"
             }
         ]
     }
@@ -1129,8 +1208,26 @@ curl https://api.nester.finance/api/v1/portfolio/summary \\
 Get authenticated user's position in a specific vault.
 
 \`\`\`bash
-curl https://api.nester.finance/api/v1/vaults/vault_balanced_01/my-position \\
-  -H "Authorization: Bearer <token>"
+curl "$NESTER_API/api/v1/vaults/3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10/my-position" \\
+  -H "Authorization: Bearer $TOKEN"
+\`\`\`
+
+\`\`\`json
+{
+    "success": true,
+    "data": {
+        "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+        "user_id": "8c7d86f0-0b73-45cd-95f3-c5b9bf10e4a7",
+        "total_deposited_usdc": "5000.000000",
+        "shares_held": "5000.000000",
+        "current_value_usdc": "5250.500000",
+        "unrealized_pnl_usdc": "+250.500000",
+        "unrealized_pnl_pct": "+5.01",
+        "fees_paid_usdc": "0.000000",
+        "first_deposit_at": "2026-01-15T10:30:00Z",
+        "last_activity_at": "2026-06-02T12:00:00Z"
+    }
+}
 \`\`\`
 
 ## GET /api/v1/vaults/{id}/performance/history
@@ -1138,16 +1235,23 @@ curl https://api.nester.finance/api/v1/vaults/vault_balanced_01/my-position \\
 Get historical performance and yield data for charting.
 
 \`\`\`bash
-curl "https://api.nester.finance/api/v1/vaults/vault_balanced_01/performance/history?period=30d"
+curl "$NESTER_API/api/v1/vaults/3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10/performance/history?period=30d" \\
+  -H "Authorization: Bearer $TOKEN"
 \`\`\`
 
 \`\`\`json
 {
     "success": true,
     "data": [
-        { "recorded_at": "2026-02-20T12:00:00Z", "apy": 9.2, "tvl": 520000 },
-        { "recorded_at": "2026-02-21T12:00:00Z", "apy": 9.5, "tvl": 535000 },
-        { "recorded_at": "2026-02-22T12:00:00Z", "apy": 9.3, "tvl": 548000 }
+        {
+            "id": "6a48f9d1-3c72-4b6e-a105-8f2d9c7e4b31",
+            "vault_id": "3f2b6c1e-4a7d-4d32-8f6b-1c9e7a5d2b10",
+            "total_balance": "5250.5",
+            "total_deposited": "5000",
+            "total_yield_earned": "250.5",
+            "share_price": "1.05",
+            "snapshot_at": "2026-06-02T12:00:00Z"
+        }
     ]
 }
 \`\`\`
