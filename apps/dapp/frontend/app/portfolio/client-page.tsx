@@ -1,6 +1,8 @@
 "use client";
 
 import { useWallet } from "@/components/wallet-provider";
+import { CopyFeedback } from "@/components/ui/copy-feedback";
+import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { useAuth } from "@/components/auth-provider";
 import { usePortfolio, type PortfolioPosition } from "@/components/portfolio-provider";
 import { useVaults, type VaultWithPerf } from "@/hooks/useVaults";
@@ -140,7 +142,8 @@ export default function PortfolioPage() {
     const [walletAssets, setWalletAssets] = useState<WalletAsset[]>([]);
     const [loading, setLoading] = useState(false);
     const [hideBalances, setHideBalances] = useState(false);
-    const [copied, setCopied] = useState(false);
+    const { copy, status: copyStatus } = useCopyToClipboard();
+    const copied = copyStatus === "copied";
     const [activeTab, setActiveTab] = useState<"positions" | "activity" | "compare">("positions");
     const [withdrawPos, setWithdrawPos] = useState<PortfolioPosition | null>(null);
     const [transferPos, setTransferPos] = useState<PortfolioPosition | null>(null);
@@ -161,10 +164,7 @@ export default function PortfolioPage() {
     useEffect(() => { loadAssets(); }, [loadAssets]);
 
     const copyAddress = () => {
-        if (!address) return;
-        navigator.clipboard.writeText(address);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        if (address) void copy(address);
     };
 
     // ── Yield comparison data derived from positions ──────────────────────────
@@ -250,6 +250,7 @@ export default function PortfolioPage() {
                             </button>
                         )}
                     </div>
+                    <CopyFeedback status={copyStatus} value={address ?? ""} className="mt-2" />
                 </div>
                 <div className="flex items-center gap-2">
                     <button
