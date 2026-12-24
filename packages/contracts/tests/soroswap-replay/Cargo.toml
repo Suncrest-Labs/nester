@@ -1,0 +1,10 @@
+[package]
+name = "soroswap-deposit-replay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+kanatoko = { version = "30.1.1", default-features = false, features = ["capture"] }
