@@ -6,6 +6,7 @@ import { Target, TrendingUp, Lock } from "lucide-react";
 import type { SavingsGoal } from "@/lib/api/savings-goals";
 import { ProgressVisualization } from "./ProgressVisualization";
 import type { GoalProgressData } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
 
 function toNumber(value: string | number): number {
   return typeof value === "number" ? value : parseFloat(String(value)) || 0;
@@ -59,6 +60,7 @@ export function SavingsGoalCard({
   onDeposit: (g: SavingsGoal) => void;
   onArchive: (id: string) => void;
 }) {
+  const { formatNumber } = useLocale();
   const current = toNumber(goal.current_amount);
   const target = toNumber(goal.target_amount);
   const deadlineDate = goal.deadline ? new Date(goal.deadline) : null;
@@ -84,12 +86,12 @@ export function SavingsGoalCard({
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-black dark:text-white">{goal.description ?? (goal.category ?? "Savings Goal")}</p>
             <p className="text-[11px] text-black/50 dark:text-white/50 font-medium">
-              {`Target ${target.toLocaleString()} ${goal.currency}`}
+              {`Target ${formatNumber(target)} ${goal.currency}`}
             </p>
           </div>
         </div>
         <div className="text-right shrink-0">
-          <p className="font-mono text-sm text-black dark:text-white">{current.toLocaleString()}</p>
+          <p className="font-mono text-sm text-black dark:text-white">{formatNumber(current)}</p>
           <p className="text-[10px] text-black/50 dark:text-white/50 uppercase font-bold tracking-wide">Saved</p>
         </div>
       </div>
@@ -118,7 +120,7 @@ export function SavingsGoalCard({
             {(goal.yield_amount != null && toNumber(goal.yield_amount) > 0) && (
               <span className="flex items-center gap-1 text-emerald-600">
                 <TrendingUp className="h-3 w-3" aria-hidden="true" />
-                +{toNumber(goal.yield_amount).toLocaleString()} yield
+                +{formatNumber(toNumber(goal.yield_amount))} yield
               </span>
             )}
             {goal.locked_positions && goal.locked_positions.length > 0 && (

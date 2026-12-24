@@ -8,6 +8,11 @@
   "dashboard": {
     "title": "Tableau de bord",
     "subtitle": "Votre portefeuille en un coup d'œil",
+    "greeting": {
+      "morning": "Bonjour.",
+      "afternoon": "Bon après-midi.",
+      "evening": "Bonsoir."
+    },
     "totalBalance": "Solde total",
     "totalYieldEarned": "Rendement total gagné",
     "deposited": "Déposé",

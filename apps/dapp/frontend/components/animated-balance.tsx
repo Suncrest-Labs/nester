@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/context/locale-context";
 
 interface AnimatedBalanceProps {
     /** The current (target) value to animate to */
@@ -22,13 +23,6 @@ function easeOutExpo(t: number): number {
     return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
 }
 
-function defaultFormat(value: number): string {
-    return `$${value.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
-}
-
 /**
  * AnimatedBalance
  *
@@ -44,9 +38,11 @@ export function AnimatedBalance({
     previousValue,
     duration = 1000,
     highlightChange = true,
-    format = defaultFormat,
+    format,
     className,
 }: AnimatedBalanceProps) {
+    const { formatCurrency } = useLocale();
+    const resolvedFormat = format ?? ((v: number) => formatCurrency(v, "USD"));
     const [displayValue, setDisplayValue] = useState(previousValue ?? value);
     const [flash, setFlash] = useState<"increase" | "decrease" | null>(null);
     const rafRef = useRef<number | null>(null);
@@ -122,7 +118,7 @@ export function AnimatedBalance({
                     className
                 )}
             >
-                {format(displayValue)}
+                {resolvedFormat(displayValue)}
             </motion.span>
         </AnimatePresence>
     );

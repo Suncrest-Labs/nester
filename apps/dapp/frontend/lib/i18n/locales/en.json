@@ -8,6 +8,11 @@
   "dashboard": {
     "title": "Dashboard",
     "subtitle": "Your portfolio at a glance",
+    "greeting": {
+      "morning": "Good morning.",
+      "afternoon": "Good afternoon.",
+      "evening": "Good evening."
+    },
     "totalBalance": "Total balance",
     "totalYieldEarned": "Total yield earned",
     "deposited": "Deposited",

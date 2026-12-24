@@ -1,6 +1,7 @@
 "use client";
 
 import { Card } from "@/components/ui/card";
+import { useLocale } from "@/context/locale-context";
 
 interface PerformanceMetrics {
   total_yield_earned: number;
@@ -18,15 +19,14 @@ interface PerformanceMetricsCardsProps {
 }
 
 export default function PerformanceMetricsCards({ data }: PerformanceMetricsCardsProps) {
+  const { formatCurrency } = useLocale();
+
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {/* Total Yield Earned */}
       <Card className="p-4">
         <h3 className="text-sm font-medium text-gray-500 mb-2">Total Yield Earned</h3>
-        <p className="text-2xl font-bold">${data.total_yield_earned.toLocaleString(undefined, {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}</p>
+        <p className="text-2xl font-bold">{formatCurrency(data.total_yield_earned, "USD")}</p>
         <p className="text-sm">
           {data.yield_change_pct >= 0 ? "+" : ""}
           {data.yield_change_pct.toFixed(1)}% vs last month
@@ -49,7 +49,7 @@ export default function PerformanceMetricsCards({ data }: PerformanceMetricsCard
       {/* Total Deposited */}
       <Card className="p-4">
         <h3 className="text-sm font-medium text-gray-500 mb-2">Total Deposited</h3>
-        <p className="text-2xl font-bold">${data.total_deposited.toLocaleString(undefined, {
+        <p className="text-2xl font-bold">{formatCurrency(data.total_deposited, "USD", {
           minimumFractionDigits: 0,
           maximumFractionDigits: 0,
         })}</p>
@@ -58,7 +58,7 @@ export default function PerformanceMetricsCards({ data }: PerformanceMetricsCard
       {/* Total Withdrawn */}
       <Card className="p-4">
         <h3 className="text-sm font-medium text-gray-500 mb-2">Total Withdrawn</h3>
-        <p className="text-2xl font-bold">${data.total_withdrawn.toLocaleString(undefined, {
+        <p className="text-2xl font-bold">{formatCurrency(data.total_withdrawn, "USD", {
           minimumFractionDigits: 0,
           maximumFractionDigits: 0,
         })}</p>
@@ -67,7 +67,7 @@ export default function PerformanceMetricsCards({ data }: PerformanceMetricsCard
       {/* Net Position */}
       <Card className="p-4">
         <h3 className="text-sm font-medium text-gray-500 mb-2">Net Position</h3>
-        <p className="text-2xl font-bold">${data.net_position.toLocaleString(undefined, {
+        <p className="text-2xl font-bold">{formatCurrency(data.net_position, "USD", {
           minimumFractionDigits: 0,
           maximumFractionDigits: 0,
         })}</p>

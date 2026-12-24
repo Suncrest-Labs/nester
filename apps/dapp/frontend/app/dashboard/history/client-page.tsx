@@ -160,6 +160,7 @@ export default function HistoryPage() {
       },
       period: formatStatementPeriod(filters.fromDate, filters.toDate),
       title: "Nester Transaction Statement",
+      locale,
     });
   };
 

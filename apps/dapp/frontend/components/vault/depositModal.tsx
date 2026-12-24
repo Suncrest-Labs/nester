@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AlertCircle,
@@ -45,6 +45,7 @@ import {
 } from "@/lib/stellar/transaction";
 import { formatTransactionError } from "@/lib/stellar/errorMessages";
 import { AmountText } from "@/components/ui/amount-text";
+import { useLocale } from "@/context/locale-context";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -56,22 +57,6 @@ type ActionState =
   | "pending"
   | "success"
   | "error";
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function formatCurrency(amount: number) {
-  return amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatSharePrice(price: number) {
-  return price.toLocaleString("en-US", {
-    minimumFractionDigits: 4,
-    maximumFractionDigits: 7,
-  });
-}
 
 // ── ModalShell ────────────────────────────────────────────────────────────────
 
@@ -194,6 +179,14 @@ function getVaultMeta(vault: VaultDefinition) {
  */
 export function DepositModal({ open, onClose, vault }: DepositModalProps) {
   const { address, networkMismatch } = useWallet();
+  const { formatNumber } = useLocale();
+  const formatCurrency = useCallback(
+    (amount: number) =>
+      formatNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    [formatNumber]
+  );
+  const formatSharePrice = (price: number) =>
+    formatNumber(price, { minimumFractionDigits: 4, maximumFractionDigits: 7 });
   const {
     getAvailableBalance,
     recordPendingDeposit,
@@ -263,7 +256,7 @@ export function DepositModal({ open, onClose, vault }: DepositModalProps) {
     if (hasDepositCap && amount > remainingCapacity)
       return `Amount exceeds vault capacity. Only ${formatCurrency(remainingCapacity)} ${selectedAsset} available.`;
     return null;
-  }, [amount, balance, selectedAsset, hasDepositCap, remainingCapacity]);
+  }, [amount, balance, selectedAsset, hasDepositCap, remainingCapacity, formatCurrency]);
 
   const {
     account: preflightAccount,

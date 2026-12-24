@@ -34,6 +34,8 @@ import { useProtocolComparison } from "@/hooks/useProtocolComparison";
 import { balanceWeightedApyPct, buildProtocolComparison } from "@/lib/protocol-comparison";
 import { useWalletAssets } from "@/hooks/useWalletAssets";
 import { PositionsSkeleton } from "@/components/skeletons/page-skeletons";
+import { useLocale } from "@/context/locale-context";
+import { formatMonthDay } from "@/lib/i18n/format";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -107,6 +109,7 @@ export default function PortfolioPage() {
 
     const { prices: tokenPrices } = useTokenPrices();
     const { currentNetwork } = useNetwork();
+    const { formatCurrency, formatNumber, locale } = useLocale();
 
     const [hideBalances, setHideBalances] = useState(false);
     const { copy, status: copyStatus } = useCopyToClipboard();
@@ -149,7 +152,7 @@ export default function PortfolioPage() {
     const totalUsd = walletUsd + vaultUsd;
 
     const hide = (v: string) => hideBalances ? "••••••" : v;
-    const fmtUsd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const fmtUsd = (n: number) => formatCurrency(n, "USD");
 
     const recentTx = transactions.slice(0, 15);
 
@@ -264,7 +267,7 @@ export default function PortfolioPage() {
                             </div>
                             <span className="text-xs text-black/70 dark:text-white/70 font-semibold">{asset.code}</span>
                             <span className="text-sm text-black dark:text-white font-medium">
-                                {hide(asset.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}
+                                {hide(formatNumber(asset.balance, { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}
                             </span>
                         </div>
                     ))}
@@ -421,7 +424,7 @@ export default function PortfolioPage() {
                                                 <div>
                                                     <p className="text-sm text-black dark:text-white font-semibold">{tx.type}</p>
                                                     <p className="text-[11px] text-black/60 dark:text-white/60 mt-0.5 font-medium">
-                                                        {tx.vaultName} · {new Date(tx.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                                                        {tx.vaultName} · {formatMonthDay(tx.timestamp, locale)}
                                                     </p>
                                                 </div>
                                             </div>

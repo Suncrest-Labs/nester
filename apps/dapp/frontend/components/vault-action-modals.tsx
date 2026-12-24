@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useStellarFeeEstimate } from "@/hooks/useStellarFeeEstimate";
 import { useDepositPreview } from "@/hooks/useDepositPreview";
 import { useSlippage } from "@/hooks/useSlippage";
@@ -53,33 +53,10 @@ import { requireContractId } from "@/lib/contracts";
 import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
 import { useWallet } from "@/components/wallet-provider";
 import { useNetwork } from "@/hooks/useNetwork";
+import { useLocale } from "@/context/locale-context";
 import Decimal from "decimal.js";
 
 type ActionState = "input" | "confirming" | "submitting" | "success" | "error";
-
-function formatCurrency(amount: number) {
-    return amount.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    });
-}
-
-// Share counts and share prices need more precision than a 2-decimal
-// currency amount, or a MAX withdrawal's "all shares" figure would read as
-// rounded when it is exact (#1730).
-function formatShares(shares: number) {
-    return shares.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 7,
-    });
-}
-
-function formatSharePrice(price: number) {
-    return price.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 6,
-    });
-}
 
 function floorAssetAmount(amount: number, decimals = 7): string {
     const stroops = new Decimal(amount.toString())
@@ -161,6 +138,12 @@ export function DepositModal({
     const { currentNetwork } = useNetwork();
     const { address, networkMismatch } = useWallet();
     const { getAvailableBalance, recordDeposit } = usePortfolio();
+    const { formatNumber } = useLocale();
+    const formatCurrency = useCallback(
+        (amount: number) =>
+            formatNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        [formatNumber]
+    );
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState("");
     const [receipt, setReceipt] = useState<{
@@ -186,7 +169,7 @@ export function DepositModal({
             minMessage: "Amount must be greater than 0",
             balanceMessage: `Amount exceeds your balance of ${formatCurrency(balance)} USDC`
         })
-    }), [balance]);
+    }), [balance, formatCurrency]);
 
     type FormValues = z.infer<typeof formSchema>;
 
@@ -712,6 +695,19 @@ export function WithdrawModal({
 }) {
     const { address, networkMismatch } = useWallet();
     const { getWithdrawalQuote, recordWithdrawal } = usePortfolio();
+    const { formatNumber } = useLocale();
+    const formatCurrency = useCallback(
+        (amount: number) =>
+            formatNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        [formatNumber]
+    );
+    // Share counts and share prices need more precision than a 2-decimal
+    // currency amount, or a MAX withdrawal's "all shares" figure would read as
+    // rounded when it is exact (#1730).
+    const formatShares = (shares: number) =>
+        formatNumber(shares, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+    const formatSharePrice = (price: number) =>
+        formatNumber(price, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 
     const formSchema = useMemo(() => z.object({
         amount: validateAmount({
@@ -721,7 +717,7 @@ export function WithdrawModal({
             minMessage: "Amount must be greater than 0",
             balanceMessage: `Amount exceeds your owned shares of ${formatCurrency(position?.currentValue || 0)}`
         })
-    }), [position?.currentValue]);
+    }), [position?.currentValue, formatCurrency]);
 
     type FormValues = z.infer<typeof formSchema>;
 
@@ -1169,6 +1165,12 @@ export function TransferModal({
     const { recordTransfer } = usePortfolio();
     const { currentNetwork } = useNetwork();
     const { address } = useWallet();
+    const { formatNumber } = useLocale();
+    const formatCurrency = useCallback(
+        (amount: number) =>
+            formatNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        [formatNumber]
+    );
     const [state, setState] = useState<ActionState>("input");
     const [error, setError] = useState<string | null>(null);
     const [selectedVaultId, setSelectedVaultId] = useState<string>("");
@@ -1194,7 +1196,7 @@ export function TransferModal({
             minMessage: "Amount must be greater than 0",
             balanceMessage: `Amount exceeds your position value of ${formatCurrency(position?.currentValue ?? 0)}`,
         }),
-    }), [position?.currentValue]);
+    }), [position?.currentValue, formatCurrency]);
 
     type TransferFormValues = z.infer<typeof transferSchema>;
 

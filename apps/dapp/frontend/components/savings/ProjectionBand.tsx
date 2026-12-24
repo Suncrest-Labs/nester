@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { AlertTriangle } from "lucide-react";
 import type { ProjectionData, ProjectionBandPoint } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
 
 type TooltipNameType = number | string;
 
@@ -21,19 +22,20 @@ function ProjectionTooltip({
   active,
   payload,
 }: TooltipContentProps<TooltipValueType, TooltipNameType>) {
+  const { formatNumber } = useLocale();
   if (!active || !payload?.length) return null;
   const d = payload[0].payload as ProjectionBandPoint & { currency?: string };
   return (
     <div className="rounded-xl border border-black/8 dark:border-white/8 bg-white dark:bg-[#100F0F] px-3.5 py-2.5 shadow-lg text-xs">
       <p className="font-medium text-black dark:text-white mb-1">{d.date}</p>
       <p className="text-black/70 dark:text-white/70">
-        Median: {d.median.toLocaleString()} {d.currency ?? ""}
+        Median: {formatNumber(d.median)} {d.currency ?? ""}
       </p>
       <p className="text-emerald-600">
-        Upper: {d.upper_bound.toLocaleString()} {d.currency ?? ""}
+        Upper: {formatNumber(d.upper_bound)} {d.currency ?? ""}
       </p>
       <p className="text-red-500">
-        Lower: {d.lower_bound.toLocaleString()} {d.currency ?? ""}
+        Lower: {formatNumber(d.lower_bound)} {d.currency ?? ""}
       </p>
     </div>
   );
@@ -44,6 +46,7 @@ export function ProjectionBand({
 }: {
   projection: ProjectionData;
 }) {
+  const { formatNumber } = useLocale();
   if (!projection.timeline?.length) return null;
 
   const currency = projection.currency;
@@ -126,7 +129,7 @@ export function ProjectionBand({
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/50 dark:border-amber-800/30 dark:bg-amber-900/10 px-3 py-2.5">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" aria-hidden="true" />
           <p className="text-xs text-amber-800 dark:text-amber-300 font-medium">
-            Add {projection.monthly_gap.toLocaleString()} {currency}/month to get back on track
+            Add {formatNumber(projection.monthly_gap)} {currency}/month to get back on track
           </p>
         </div>
       )}

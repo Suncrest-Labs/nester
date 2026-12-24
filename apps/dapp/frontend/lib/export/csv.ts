@@ -3,6 +3,10 @@
 /**
  * Export an array of transaction objects to CSV and trigger a download.
  * The transaction type should match the columns displayed in the TransactionTable.
+ *
+ * Machine-facing CSV output intentionally preserves ISO dates and raw
+ * dot-decimal amounts rather than locale-formatted strings so spreadsheets and
+ * parsers can ingest the values reliably across locales.
  */
 export interface Transaction {
   date: string; // ISO date string

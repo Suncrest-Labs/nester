@@ -8,6 +8,7 @@ import {
   formatFullDeadline,
   type DeadlineBadgeVariant,
 } from "@/lib/savings/deadline";
+import { useLocale } from "@/context/locale-context";
 
 const VARIANT_STYLES: Record<DeadlineBadgeVariant, string> = {
   green: "text-emerald-700 bg-emerald-50",
@@ -25,13 +26,14 @@ export interface DeadlineBadgeProps {
 }
 
 export function DeadlineBadge({ deadline, status, className }: DeadlineBadgeProps) {
+  const { locale } = useLocale();
   const [showTooltip, setShowTooltip] = useState(false);
   const tooltipId = useRef(
     `deadline-tooltip-${Math.random().toString(36).slice(2, 9)}`
   ).current;
 
   const info = getDeadlineBadgeInfo(deadline, status);
-  const fullDate = formatFullDeadline(deadline);
+  const fullDate = formatFullDeadline(deadline, locale);
 
   return (
     <div className="relative inline-flex">

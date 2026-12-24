@@ -31,15 +31,35 @@ interface LocaleContextValue {
     locale: Locale;
     setLocale: (locale: Locale) => void;
     t: (key: string) => string;
-    formatCurrency: (amount: number, currency: string) => string;
+    formatCurrency: (
+        amount: number,
+        currency: string,
+        options?: Intl.NumberFormatOptions
+    ) => string;
     formatNumber: (value: number, options?: Intl.NumberFormatOptions) => string;
     formatDate: (value: Date | string | number, options?: Intl.DateTimeFormatOptions) => string;
 }
 
-const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
+const DEFAULT_LOCALE_CONTEXT: LocaleContextValue = {
+    locale: DEFAULT_LOCALE,
+    setLocale: () => {},
+    t: (key: string) => getMessage(CATALOGS[DEFAULT_LOCALE], key),
+    formatCurrency: (amount, currency, options) =>
+        formatCurrencyBase(amount, currency, DEFAULT_LOCALE, options),
+    formatNumber: (value, options) => formatNumberBase(value, DEFAULT_LOCALE, options),
+    formatDate: (value, options) => formatDateBase(value, DEFAULT_LOCALE, options),
+};
 
-export function LocaleProvider({ children }: { children: React.ReactNode }) {
-    const [locale, setLocaleState] = useState<Locale>(DEFAULT_LOCALE);
+const LocaleContext = createContext<LocaleContextValue>(DEFAULT_LOCALE_CONTEXT);
+
+export function LocaleProvider({
+    children,
+    initialLocale = DEFAULT_LOCALE,
+}: {
+    children: React.ReactNode;
+    initialLocale?: Locale;
+}) {
+    const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -62,7 +82,8 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     const t = useCallback((key: string) => getMessage(CATALOGS[locale], key), [locale]);
 
     const formatCurrency = useCallback(
-        (amount: number, currency: string) => formatCurrencyBase(amount, currency, locale),
+        (amount: number, currency: string, options?: Intl.NumberFormatOptions) =>
+            formatCurrencyBase(amount, currency, locale, options),
         [locale]
     );
     const formatNumber = useCallback(
@@ -85,11 +106,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useLocale(): LocaleContextValue {
-    const ctx = useContext(LocaleContext);
-    if (!ctx) {
-        throw new Error("useLocale must be used within a LocaleProvider");
-    }
-    return ctx;
+    return useContext(LocaleContext);
 }
 
 /** Convenience hook for components that only need the translate function. */

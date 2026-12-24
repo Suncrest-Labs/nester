@@ -95,7 +95,6 @@ function UnpricedNote({ count, className }: { count: number; className?: string 
         </p>
     );
 }
-
 // Convert ApiVault → PortfolioPosition shape for the existing WithdrawModal
 function vaultToPosition(v: VaultWithPerf): PortfolioPosition {
     const balance = parseFloat(v.current_balance) || 0;
@@ -413,7 +412,7 @@ function WalletBalanceTable({
     balances: Record<string, number>;
     tokenPrices: { XLM: number; USDC: number };
 }) {
-    const { formatCurrency } = useLocale();
+    const { formatCurrency, formatNumber } = useLocale();
     const assets = [
         { code: "XLM", name: "Stellar Lumens", logo: "/xlm.png", balance: balances.XLM ?? 0, price: tokenPrices.XLM },
         { code: "USDC", name: "USD Coin", logo: "/usdc.png", balance: balances.USDC ?? 0, price: tokenPrices.USDC },
@@ -455,7 +454,7 @@ function WalletBalanceTable({
                             </div>
                         </td>
                         <td className="py-4 pr-6 text-right font-mono text-[14px] text-black dark:text-white">
-                            {asset.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 7 })}
+                            {formatNumber(asset.balance, { minimumFractionDigits: 2, maximumFractionDigits: 7 })}
                         </td>
                         <td className="py-4 pr-6 text-right text-[13px] text-black/40 dark:text-white/40">
                             ${asset.price.toFixed(4)}
@@ -548,10 +547,10 @@ export default function Dashboard() {
 
     const greeting = useMemo(() => {
         const hour = new Date().getHours();
-        if (hour < 12) return "Good morning.";
-        if (hour < 18) return "Good afternoon.";
-        return "Good evening.";
-    }, []);
+        if (hour < 12) return t("dashboard.greeting.morning");
+        if (hour < 18) return t("dashboard.greeting.afternoon");
+        return t("dashboard.greeting.evening");
+    }, [t]);
 
     if (!isConnected) return null;
 

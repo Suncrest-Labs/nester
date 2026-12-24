@@ -8,14 +8,17 @@ import { MaturityTimeline } from "./MaturityTimeline";
 import { ProjectionBand } from "./ProjectionBand";
 import { MultiAssetComposition } from "./MultiAssetComposition";
 import type { GoalProgressData } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
+import { formatNumber } from "@/lib/i18n/format";
+import type { Locale } from "@/lib/i18n/config";
 
 interface ProgressVisualizationProps {
   progress: GoalProgressData;
   compact?: boolean;
 }
 
-function formatCurrency(value: number, currency: string): string {
-  return `${value.toLocaleString(undefined, {
+function formatCurrency(value: number, currency: string, locale: Locale): string {
+  return `${formatNumber(value, locale, {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })} ${currency}`;
@@ -123,6 +126,7 @@ function CompositionBreakdown({
   currency: string;
   compact?: boolean;
 }) {
+  const { locale } = useLocale();
   const total = principal + yieldAmount;
   if (total <= 0 || yieldAmount <= 0) return null;
 
@@ -134,7 +138,7 @@ function CompositionBreakdown({
           <span className="text-black/60 dark:text-white/60">Principal</span>
         </div>
         <span className="font-mono font-medium text-black dark:text-white">
-          {formatCurrency(principal, currency)}
+          {formatCurrency(principal, currency, locale)}
         </span>
       </div>
       <div className="flex items-center justify-between text-xs">
@@ -143,7 +147,7 @@ function CompositionBreakdown({
           <span className="text-emerald-600 dark:text-emerald-400 font-medium">Yield earned</span>
         </div>
         <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">
-          +{formatCurrency(yieldAmount, currency)}
+          +{formatCurrency(yieldAmount, currency, locale)}
         </span>
       </div>
     </div>
@@ -210,6 +214,7 @@ export function ProgressVisualization({
   compact = false,
 }: ProgressVisualizationProps) {
   const reduced = useReducedMotion();
+  const { locale } = useLocale();
   const pct = progress.target_amount > 0
     ? Math.min(100, (progress.current_amount / progress.target_amount) * 100)
     : 0;
@@ -241,8 +246,8 @@ export function ProgressVisualization({
               {pct.toFixed(0)}% complete
             </span>
             <span className="font-medium text-black/60 dark:text-white/60">
-              {formatCurrency(progress.current_amount, progress.currency)} of{" "}
-              {formatCurrency(progress.target_amount, progress.currency)}
+              {formatCurrency(progress.current_amount, progress.currency, locale)} of{" "}
+              {formatCurrency(progress.target_amount, progress.currency, locale)}
             </span>
           </div>
 

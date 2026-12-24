@@ -1,6 +1,8 @@
 /**
  * Helpers for computing and presenting savings-goal deadline urgency.
  */
+import type { Locale } from "@/lib/i18n/config";
+import { formatLongDate } from "@/lib/i18n/format";
 
 export type DeadlineBadgeVariant =
   | "green"
@@ -97,11 +99,6 @@ export function getDeadlineBadgeInfo(
   };
 }
 
-export function formatFullDeadline(deadline: string): string {
-  const date = new Date(deadline);
-  return date.toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+export function formatFullDeadline(deadline: string, locale: Locale = "en"): string {
+  return formatLongDate(deadline, locale);
 }

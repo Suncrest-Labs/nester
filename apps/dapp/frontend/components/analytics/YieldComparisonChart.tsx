@@ -13,6 +13,8 @@ import {
 } from "recharts";
 import { ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/context/locale-context";
+import { formatMonthDay, formatShortDate } from "@/lib/i18n/format";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -83,6 +85,7 @@ export function YieldComparisonChart({
   error = null,
   onRetry,
 }: YieldComparisonChartProps) {
+  const { locale } = useLocale();
   const [period, setPeriod] = useState<Period>("30d");
 
 
@@ -163,10 +166,7 @@ export function YieldComparisonChart({
               <XAxis
                 dataKey="date"
                 tick={{ fontSize: 11, fill: "rgba(0,0,0,0.35)" }}
-                tickFormatter={(v) => {
-                  const d = new Date(String(v));
-                  return `${d.getMonth() + 1}/${d.getDate()}`;
-                }}
+                tickFormatter={(v) => formatMonthDay(String(v), locale)}
               />
               <YAxis
                 tick={{ fontSize: 11, fill: "rgba(0,0,0,0.35)" }}
@@ -179,7 +179,7 @@ export function YieldComparisonChart({
                   String(name ?? ""),
                 ]}
                 labelFormatter={(label) =>
-                  new Date(String(label ?? "")).toLocaleDateString()
+                  formatShortDate(String(label ?? ""), locale)
                 }
                 contentStyle={{
                   borderRadius: "12px",

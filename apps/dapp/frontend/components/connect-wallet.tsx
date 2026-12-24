@@ -12,6 +12,7 @@ import { truncateAddress } from "@/lib/utils";
 import { usePortfolio } from "@/components/portfolio-provider";
 import { useNotifications } from "@/components/notifications-provider";
 import { useNetwork } from "@/hooks/useNetwork";
+import { useLocale } from "@/context/locale-context";
 
 const FEATURED_IDS = config.featuredWallets;
 
@@ -106,6 +107,7 @@ export function ConnectWallet() {
     const { connect, isConnecting, wallets, walletsLoaded, isConnected, address, disconnect } = useWallet();
     const { balances, applyBalanceUpdate } = usePortfolio();
     const { addNotification } = useNotifications();
+    const { formatCurrency } = useLocale();
 
     const [error, setError] = useState<string | null>(null);
     const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -246,7 +248,7 @@ export function ConnectWallet() {
                                 <div className="w-full rounded-2xl border border-border bg-secondary/30 p-4 mb-6 text-center">
                                     <p className="text-sm text-muted-foreground mb-1">Available Balance</p>
                                     <p className="text-2xl font-light font-heading text-foreground">
-                                        ${totalBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {formatCurrency(totalBalance, "USD")}
                                     </p>
                                 </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -37,16 +37,11 @@ import { formatTransactionError } from "@/lib/stellar/errorMessages";
 import type { Vault as VaultDefinition } from "@/lib/types/vault";
 import { getVaultContractById as getVaultById } from "@/lib/vault-contracts";
 import { maxWithdrawDisplayAmount } from "@/lib/withdrawal-quote";
+import { useLocale } from "@/context/locale-context";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type ActionState = "input" | "building" | "signing" | "submitting" | "pending" | "success" | "error";
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function formatCurrency(n: number) {
-  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
 
 // ── ModalShell ────────────────────────────────────────────────────────────────
 
@@ -152,6 +147,12 @@ interface WithdrawModalProps {
  */
 export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
   const { address, networkMismatch } = useWallet();
+  const { formatNumber } = useLocale();
+  const formatCurrency = useCallback(
+    (n: number) =>
+      formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    [formatNumber]
+  );
   const { getWithdrawalQuote, recordWithdrawal, refreshBalances } = usePortfolio();
   const { isOffline } = useOfflineStatus();
 
@@ -183,7 +184,7 @@ export function WithdrawModal({ open, onClose, position }: WithdrawModalProps) {
     if (amount > position.currentValue)
       return `Maximum withdrawal is ${formatCurrency(position.currentValue)} ${position.asset ?? "USDC"}.`;
     return null;
-  }, [amount, position]);
+  }, [amount, position, formatCurrency]);
 
   const canSubmit =
     !!position &&

@@ -6,9 +6,11 @@ import { Lock, Unlock, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { LockedPosition } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
 
 function LockItem({ position, index }: { position: LockedPosition; index: number }) {
   const reduced = useReducedMotion();
+  const { formatNumber } = useLocale();
   const maturityDate = new Date(position.matures_at);
   const isMatured = isBefore(maturityDate, new Date());
   const distance = formatDistanceToNowStrict(maturityDate, { addSuffix: true });
@@ -40,7 +42,7 @@ function LockItem({ position, index }: { position: LockedPosition; index: number
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <p className="text-sm font-semibold text-black dark:text-white">
-            {position.amount.toLocaleString()} {position.currency}
+            {formatNumber(position.amount)} {position.currency}
           </p>
           <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
             <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
@@ -53,7 +55,7 @@ function LockItem({ position, index }: { position: LockedPosition; index: number
       </div>
       {position.yield_earned > 0 && (
         <span className="shrink-0 text-xs font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-          +{position.yield_earned.toLocaleString()}
+          +{formatNumber(position.yield_earned)}
         </span>
       )}
     </motion.div>

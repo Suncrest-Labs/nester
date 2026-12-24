@@ -10,9 +10,12 @@ import { ArrowLeft, Calendar, ExternalLink, Loader2, RefreshCw } from "lucide-re
 import Link from "next/link";
 import type { ListYieldHarvestsResponse } from "@/lib/api/yields";
 import { HarvestHistorySkeleton } from "@/components/skeletons/page-skeletons";
+import { useLocale } from "@/context/locale-context";
+import { formatDateTime } from "@/lib/i18n/format";
 
 export default function YieldHarvestHistoryPage() {
   const router = useRouter();
+  const { locale, formatNumber } = useLocale();
   const {
     data,
     isLoading,
@@ -32,16 +35,7 @@ export default function YieldHarvestHistoryPage() {
     return allHarvests.reduce((sum, harvest) => sum + parseFloat(harvest.amount), 0);
   }, [allHarvests]);
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
+  const formatDate = (dateStr: string) => formatDateTime(dateStr, locale);
 
   return (
     <AppShell>
@@ -126,7 +120,7 @@ export default function YieldHarvestHistoryPage() {
                       </td>
                       <td className="px-6 py-5 text-right">
                         <span className="text-sm font-mono text-emerald-600">
-                          +{parseFloat(harvest.amount).toLocaleString(undefined, {
+                          +{formatNumber(parseFloat(harvest.amount), {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 6,
                           })}
@@ -162,7 +156,7 @@ export default function YieldHarvestHistoryPage() {
                       Total Earned
                     </td>
                     <td className="px-6 py-4 text-right text-sm font-mono font-semibold text-emerald-600">
-                      +{totalEarned.toLocaleString(undefined, {
+                      +{formatNumber(totalEarned, {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 6,
                       })}

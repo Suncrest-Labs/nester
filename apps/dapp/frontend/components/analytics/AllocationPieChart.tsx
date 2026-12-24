@@ -1,4 +1,7 @@
+"use client";
+
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { useLocale } from "@/context/locale-context";
 
 interface AllocationItem {
   protocol: string;
@@ -12,6 +15,7 @@ interface AllocationPieChartProps {
 }
 
 export default function AllocationPieChart({ data }: AllocationPieChartProps) {
+  const { formatCurrency } = useLocale();
   if (!data || data.length === 0) {
     return <div className="h-[300px] flex items-center justify-center text-gray-500">No allocation data available</div>;
   }
@@ -27,7 +31,7 @@ export default function AllocationPieChart({ data }: AllocationPieChartProps) {
 
   const formatTooltipLabel = (label: unknown) => {
     const item = chartData.find(d => d.name === label);
-    const balance = item?.balance?.toLocaleString(undefined, { style: 'currency', currency: 'USD' });
+    const balance = item?.balance !== undefined ? formatCurrency(item.balance, "USD") : undefined;
     const apy = item?.apy?.toFixed(2);
     return `${label} (${balance} | APY: ${apy}%)`;
   };

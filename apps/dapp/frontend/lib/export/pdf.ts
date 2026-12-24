@@ -1,5 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import type { Locale } from '@/lib/i18n/config';
+import { formatDateTime } from '@/lib/i18n/format';
 
 export interface Transaction {
   date: string;
@@ -29,12 +31,14 @@ export const exportPdf = ({
   summary,
   period,
   title = 'Nester Transaction Statement',
+  locale = 'en',
 }: {
   transactions: Transaction[];
   summary: Summary;
   /** Date range the summary covers, printed under the title. */
   period?: string;
   title?: string;
+  locale?: Locale;
 }) => {
   const doc = new jsPDF();
 
@@ -42,7 +46,7 @@ export const exportPdf = ({
   doc.setFontSize(20);
   doc.text(title, 14, 20);
   doc.setFontSize(12);
-  doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 30);
+  doc.text(`Generated: ${formatDateTime(new Date(), locale)}`, 14, 30);
   if (period) doc.text(`Period: ${period}`, 14, 37);
 
   // Summary section

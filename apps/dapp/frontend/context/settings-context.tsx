@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { config } from "@/lib/config";
 import { safeStorage } from "@/lib/storage";
+import { useLocale } from "@/context/locale-context";
 
 export type Currency = "USD" | "GBP" | "EUR" | "NGN";
 export type Theme = "light" | "dark" | "system";
@@ -55,6 +56,7 @@ function applyThemeClass(theme: Theme) {
 }
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
+    const { formatNumber } = useLocale();
     const [currency, setCurrencyState] = useState<Currency>("USD");
     const [theme, setThemeState] = useState<Theme>("light");
     const [isDarkMode, setIsDarkMode] = useState(false);
@@ -130,7 +132,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const localValue = usdValue * rate;
         const symbol = CURRENCY_SYMBOLS[currency];
 
-        return `${symbol}${localValue.toLocaleString(undefined, {
+        return `${symbol}${formatNumber(localValue, {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
         })}`;

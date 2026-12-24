@@ -24,6 +24,8 @@ import { useYieldHarvests } from "@/hooks/useYieldHarvests";
 import { cn } from "@/lib/utils";
 import { getExplorerTxUrl } from "@/utils/explorer";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useLocale } from "@/context/locale-context";
+import { formatShortDate } from "@/lib/i18n/format";
 
 interface HarvestModalProps {
   open: boolean;
@@ -35,35 +37,6 @@ interface HarvestModalProps {
 
 type Step = "preview" | "confirm";
 type ExecutionState = "idle" | "submitting" | "success" | "error";
-
-function formatUsdc(value: string | number | undefined) {
-  const amount = Number.parseFloat(String(value ?? "0"));
-  if (!Number.isFinite(amount)) return `${value ?? "0"} USDC`;
-
-  return `${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  })} USDC`;
-}
-
-function formatBps(bps: number) {
-  const percentage = bps / 100;
-  return `${percentage.toLocaleString("en-US", {
-    minimumFractionDigits: percentage % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}%`;
-}
-
-function formatDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
 
 function harvestableYieldIsZero(preview: HarvestPreview | null) {
   if (!preview) return true;
@@ -190,6 +163,32 @@ export function HarvestModal({
   onSuccess,
 }: HarvestModalProps) {
   const queryClient = useQueryClient();
+  const { locale, formatNumber } = useLocale();
+
+  const formatUsdc = (value: string | number | undefined) => {
+    const amount = Number.parseFloat(String(value ?? "0"));
+    if (!Number.isFinite(amount)) return `${value ?? "0"} USDC`;
+
+    return `${formatNumber(amount, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 6,
+    })} USDC`;
+  };
+
+  const formatBps = (bps: number) => {
+    const percentage = bps / 100;
+    return `${formatNumber(percentage, {
+      minimumFractionDigits: percentage % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}%`;
+  };
+
+  const formatDate = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+
+    return formatShortDate(date, locale);
+  };
 
   const [compound, setCompound] = useState(true);
   const [step, setStep] = useState<Step>("preview");

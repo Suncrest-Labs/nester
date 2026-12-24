@@ -36,6 +36,9 @@ import { EditGoalModal } from "@/components/savings/EditGoalModal";
 import { formatFullDeadline } from "@/lib/savings/deadline";
 import { ProgressVisualization } from "@/components/savings/ProgressVisualization";
 import type { GoalProgressData } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
+import { formatNumber, formatShortDate } from "@/lib/i18n/format";
+import type { Locale } from "@/lib/i18n/config";
 
 function toNumber(value: string | number): number {
   return typeof value === "number" ? value : parseFloat(value) || 0;
@@ -88,8 +91,8 @@ function goalDisplayName(goal: SavingsGoal): string {
   return "Savings Goal";
 }
 
-function formatAmount(value: string | number, currency: string): string {
-  return `${toNumber(value).toLocaleString(undefined, {
+function formatAmount(value: string | number, currency: string, locale: Locale): string {
+  return `${formatNumber(toNumber(value), locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })} ${currency}`;
@@ -138,10 +141,11 @@ function AutoCompoundToggle({
 // ── Contribution history ────────────────────────────────────────────────────
 
 function ContributionRow({ contribution }: { contribution: SavingsGoalContribution }) {
+  const { locale } = useLocale();
   const date = new Date(contribution.created_at);
   const dateLabel = Number.isNaN(date.getTime())
     ? "—"
-    : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    : formatShortDate(date, locale);
 
   return (
     <div className="flex items-center justify-between gap-3 px-5 py-3.5">
@@ -157,7 +161,7 @@ function ContributionRow({ contribution }: { contribution: SavingsGoalContributi
         </div>
       </div>
       <span className="shrink-0 font-mono text-sm font-medium text-emerald-600">
-        +{formatAmount(contribution.amount, contribution.currency)}
+        +{formatAmount(contribution.amount, contribution.currency, locale)}
       </span>
     </div>
   );
@@ -228,6 +232,7 @@ function ContributionHistory({ goalId }: { goalId: string }) {
 export default function SavingsGoalDetailPage() {
   const { isConnected } = useWallet();
   useRequireWallet();
+  const { locale } = useLocale();
   const router = useRouter();
   const params = useParams();
   const queryClient = useQueryClient();
@@ -359,8 +364,8 @@ export default function SavingsGoalDetailPage() {
                       {goalDisplayName(goal)}
                     </h1>
                     <p className="mt-2 text-sm text-black/60 dark:text-white/60 font-medium">
-                      Target {formatAmount(goal.target_amount, goal.currency)} by{" "}
-                      {formatFullDeadline(goal.deadline)}
+                      Target {formatAmount(goal.target_amount, goal.currency, locale)} by{" "}
+                      {formatFullDeadline(goal.deadline, locale)}
                     </p>
                   </div>
 
@@ -429,13 +434,13 @@ export default function SavingsGoalDetailPage() {
                       <div>
                         <p className="text-xs text-black/60 dark:text-white/60 font-medium">Current balance</p>
                         <p className="mt-1 font-mono text-3xl text-black dark:text-white">
-                          {formatAmount(goal.current_amount, goal.currency)}
+                          {formatAmount(goal.current_amount, goal.currency, locale)}
                         </p>
                       </div>
                       <div className="text-right">
                         <p className="text-xs text-black/60 dark:text-white/60 font-medium">Target</p>
                         <p className="mt-1 font-mono text-lg text-black/70 dark:text-white/70">
-                          {formatAmount(goal.target_amount, goal.currency)}
+                          {formatAmount(goal.target_amount, goal.currency, locale)}
                         </p>
                       </div>
                     </div>
@@ -460,7 +465,7 @@ export default function SavingsGoalDetailPage() {
                           Target
                         </dt>
                         <dd className="text-right font-mono text-xs text-black dark:text-white font-medium">
-                          {formatAmount(goal.target_amount, goal.currency)}
+                          {formatAmount(goal.target_amount, goal.currency, locale)}
                         </dd>
                       </div>
                       <div className="flex items-start justify-between gap-3">
@@ -476,7 +481,7 @@ export default function SavingsGoalDetailPage() {
                           Deadline
                         </dt>
                         <dd className="text-right text-xs text-black dark:text-white font-medium">
-                          {formatFullDeadline(goal.deadline)}
+                          {formatFullDeadline(goal.deadline, locale)}
                         </dd>
                       </div>
                       {goal.description && (

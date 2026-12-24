@@ -1,26 +1,47 @@
-import { LOCALE_TAGS, type Locale } from "./config";
+import { DEFAULT_LOCALE, LOCALE_TAGS, type Locale } from "./config";
 
 function resolveTag(locale: Locale): string {
-    return LOCALE_TAGS[locale] ?? "en-US";
+    return LOCALE_TAGS[locale] ?? LOCALE_TAGS[DEFAULT_LOCALE];
 }
 
 /**
- * Locale-aware currency formatter. Replaces ad-hoc `$${n.toFixed(2)}` /
- * `n.toLocaleString("en-US", ...)` calls scattered across the dApp so every
- * screen formats money the same way for the user's chosen locale + currency.
+ * Locale-aware currency formatter. Replaces ad-hoc `$${n.toFixed(2)}` and
+ * hard-coded locale calls across the dApp so every screen formats money the
+ * same way for the user's chosen locale + currency.
  */
-export function formatCurrency(amount: number, currency: string, locale: Locale = "en"): string {
+export function formatCurrency(
+    amount: number,
+    currency: string,
+    locale: Locale = "en",
+    options?: Intl.NumberFormatOptions
+): string {
+    const hasMin = options?.minimumFractionDigits !== undefined;
+    const hasMax = options?.maximumFractionDigits !== undefined;
+    const minimumFractionDigits = hasMin
+        ? options.minimumFractionDigits
+        : hasMax
+          ? Math.min(2, options.maximumFractionDigits!)
+          : 2;
+    const maximumFractionDigits = hasMax
+        ? options.maximumFractionDigits
+        : hasMin
+          ? Math.max(2, options.minimumFractionDigits!)
+          : 2;
+    const resolvedOptions: Intl.NumberFormatOptions = {
+        ...options,
+        minimumFractionDigits,
+        maximumFractionDigits,
+    };
     try {
         return new Intl.NumberFormat(resolveTag(locale), {
             style: "currency",
             currency,
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
+            ...resolvedOptions,
         }).format(amount);
     } catch {
         // Intl throws on an unknown ISO 4217 code (e.g. a crypto ticker like
         // "XLM"). Fall back to a plain number plus the raw currency code.
-        return `${formatNumber(amount, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+        return `${formatNumber(amount, locale, resolvedOptions)} ${currency}`;
     }
 }
 
@@ -32,6 +53,17 @@ export function formatNumber(
     return new Intl.NumberFormat(resolveTag(locale), options).format(value);
 }
 
+/**
+ * Compact number formatter (e.g. `1.2K` in `en`, `1,2 k` in `fr`).
+ */
+export function formatCompactNumber(
+    value: number,
+    locale: Locale = "en",
+    options?: Intl.NumberFormatOptions
+): string {
+    return formatNumber(value, locale, { notation: "compact", ...options });
+}
+
 export function formatDate(
     value: Date | string | number,
     locale: Locale = "en",
@@ -39,6 +71,68 @@ export function formatDate(
 ): string {
     const date = value instanceof Date ? value : new Date(value);
     return new Intl.DateTimeFormat(resolveTag(locale), options).format(date);
+}
+
+/**
+ * Month + day only (e.g. `Jun 15` in `en`, `15 juin` in `fr`) for chart axes
+ * and compact activity rows.
+ */
+export function formatMonthDay(
+    value: Date | string | number,
+    locale: Locale = "en",
+    options?: Intl.DateTimeFormatOptions
+): string {
+    return formatDate(value, locale, { month: "short", day: "numeric", ...options });
+}
+
+/**
+ * Short calendar date (e.g. `Dec 22, 2026` in `en`, `22 déc. 2026` in `fr`).
+ */
+export function formatShortDate(
+    value: Date | string | number,
+    locale: Locale = "en",
+    options?: Intl.DateTimeFormatOptions
+): string {
+    return formatDate(value, locale, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        ...options,
+    });
+}
+
+/**
+ * Full calendar date (e.g. `December 22, 2026` in `en`, `22 décembre 2026` in `fr`).
+ */
+export function formatLongDate(
+    value: Date | string | number,
+    locale: Locale = "en",
+    options?: Intl.DateTimeFormatOptions
+): string {
+    return formatDate(value, locale, {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        ...options,
+    });
+}
+
+/**
+ * Date + clock time (e.g. `Dec 22, 2026, 02:30 PM` in `en`, `22 déc. 2026, 14:30` in `fr`).
+ */
+export function formatDateTime(
+    value: Date | string | number,
+    locale: Locale = "en",
+    options?: Intl.DateTimeFormatOptions
+): string {
+    return formatDate(value, locale, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        ...options,
+    });
 }
 
 /**
@@ -63,7 +157,8 @@ const DAY_MS = 24 * HOUR_MS;
 
 function isTimeZone(timeZone: string): boolean {
     try {
-        new Intl.DateTimeFormat("en-US", { timeZone });
+        // Machine-facing IANA timeZone validation only; formatted output is discarded.
+        new Intl.DateTimeFormat(LOCALE_TAGS[DEFAULT_LOCALE], { timeZone });
         return true;
     } catch {
         return false;

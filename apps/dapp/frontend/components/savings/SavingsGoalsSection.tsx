@@ -23,6 +23,7 @@ import { DeadlineBadge } from "@/components/savings/DeadlineBadge";
 import { SavingsOnboardingWizard } from "@/components/savings/SavingsOnboardingWizard";
 import { ProgressVisualization } from "@/components/savings/ProgressVisualization";
 import type { GoalProgressData } from "@/lib/types/progress";
+import { useLocale } from "@/context/locale-context";
 
 const CATEGORY_ICONS: Record<string, LucideIcon> = {
   emergency_fund: Target,
@@ -104,6 +105,7 @@ function GoalsSkeleton() {
 }
 
 function GoalCard({ goal }: { goal: SavingsGoal }) {
+  const { formatNumber } = useLocale();
   const Icon = CATEGORY_ICONS[goal.category ?? "other"] ?? Target;
   const current = toNumber(goal.current_amount);
   const target = toNumber(goal.target_amount);
@@ -142,12 +144,12 @@ function GoalCard({ goal }: { goal: SavingsGoal }) {
               )}
             </div>
             <p className="text-[11px] text-black/50 dark:text-white/50 font-medium">
-              Target {target.toLocaleString()} {goal.currency}
+              Target {formatNumber(target)} {goal.currency}
             </p>
           </div>
         </div>
         <div className="text-right shrink-0">
-          <p className="font-mono text-sm text-black dark:text-white">{current.toLocaleString()}</p>
+          <p className="font-mono text-sm text-black dark:text-white">{formatNumber(current)}</p>
           <p className="text-[10px] text-black/50 dark:text-white/50 uppercase font-bold tracking-wide">Saved</p>
         </div>
       </div>

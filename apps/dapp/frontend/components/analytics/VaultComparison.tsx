@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useLocale } from "@/context/locale-context";
 
 interface Vault {
   id: string;
@@ -16,6 +17,7 @@ interface VaultComparisonProps {
 }
 
 export default function VaultComparison({ vaults }: VaultComparisonProps) {
+  const { formatCurrency } = useLocale();
   const [sortKey, setSortKey] = useState<keyof Vault>("apy");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
 
@@ -80,13 +82,13 @@ export default function VaultComparison({ vaults }: VaultComparisonProps) {
                 {vault.name}
               </td>
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                ${vault.balance_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {formatCurrency(vault.balance_usd, "USD")}
               </td>
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                 {vault.apy.toFixed(2)}%
               </td>
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                ${vault.yield_earned.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {formatCurrency(vault.yield_earned, "USD")}
               </td>
               <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                 {vault.lock_period_days} days

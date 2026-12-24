@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { format } from "date-fns";
 import { Target } from "lucide-react";
 import { savingsGoals, type SharedGoalView } from "@/lib/api/savings-goals";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/context/locale-context";
+import { formatLongDate } from "@/lib/i18n/format";
 
 function toNumber(value: string | number | undefined): number {
   if (value === undefined) return 0;
@@ -14,6 +15,7 @@ function toNumber(value: string | number | undefined): number {
 
 export default function SharedGoalPage() {
   const { token } = useParams<{ token: string }>();
+  const { locale, formatNumber } = useLocale();
   const [goal, setGoal] = useState<SharedGoalView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -48,7 +50,7 @@ export default function SharedGoalPage() {
   const current = toNumber(goal.current_amount);
   const target = toNumber(goal.target_amount);
   const progress = Math.min(100, Math.max(0, goal.progress_pct ?? 0));
-  const deadline = goal.deadline ? format(new Date(goal.deadline), "MMMM d, yyyy") : "—";
+  const deadline = goal.deadline ? formatLongDate(goal.deadline, locale) : "—";
   const displayName = goal.name || (goal.category ?? "Savings Goal");
   const isCompleted = goal.status === "completed";
 
@@ -85,10 +87,10 @@ export default function SharedGoalPage() {
             <div className="mb-2 flex items-end justify-between">
               <div>
                 <p className="font-mono text-2xl font-bold text-black dark:text-white">
-                  {current.toLocaleString()}
+                  {formatNumber(current)}
                 </p>
                 <p className="text-xs text-black/50 dark:text-white/50">
-                  of {target.toLocaleString()} {goal.currency}
+                  of {formatNumber(target)} {goal.currency}
                 </p>
               </div>
               <div className="text-right">

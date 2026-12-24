@@ -9,7 +9,10 @@ import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals"
 import { activityApi } from "@/lib/api/activity";
 import { exportPdf } from "@/lib/export/pdf";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/dashboard/history",
+}));
 vi.mock("@/components/app-shell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -98,6 +101,7 @@ describe("history totals", () => {
     expect(exportPdf).toHaveBeenCalledWith(
       expect.objectContaining({
         period: "From 2026-01-01",
+        locale: "en",
         summary: {
           totalDeposited: DEPOSITED,
           totalWithdrawn: "40.50 USDC",

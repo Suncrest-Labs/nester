@@ -19,6 +19,7 @@ import {
 import clsx from "clsx";
 import Link from "next/link";
 import { useWallet } from "@/components/wallet-provider";
+import { useLocale } from "@/context/locale-context";
 
 const STEPS = [
   { id: 1, title: "Basics" },
@@ -35,6 +36,7 @@ const VAULT_TYPES: { id: VaultType; title: string; desc: string; icon: ElementTy
 
 export function CreateVaultWizard() {
   const wallet = useWallet();
+  const { formatCurrency } = useLocale();
   const [currentStep, setCurrentStep] = useState(1);
   const [data, setData] = useState<WizardVaultData>(INITIAL_WIZARD_DATA);
   const [isDeploying, setIsDeploying] = useState(false);
@@ -358,7 +360,7 @@ export function CreateVaultWizard() {
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-slate-400">Max Capacity</span>
-                    <span className="text-white">{data.maxCapacity ? `$${data.maxCapacity.toLocaleString()}` : "Unlimited"}</span>
+                    <span className="text-white">{data.maxCapacity ? formatCurrency(data.maxCapacity, "USD", { minimumFractionDigits: 0, maximumFractionDigits: 6 }) : "Unlimited"}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Lock Period</span>

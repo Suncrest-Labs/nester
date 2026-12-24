@@ -1,6 +1,9 @@
+import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { vaultsApi, type APYHistoryPeriod } from "@/lib/api/vaults";
+import { vaultsApi, type APYHistoryPoint, type APYHistoryPeriod } from "@/lib/api/vaults";
 import { type SavingsChartPoint } from "@/components/analytics/SavingsChart";
+import { useLocale } from "@/context/locale-context";
+import { formatMonthDay } from "@/lib/i18n/format";
 
 const STALE_TIME_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -15,23 +18,28 @@ export function useSavingsChartData(
     vaultId: string | undefined,
     period: APYHistoryPeriod = "30d"
 ) {
-    return useQuery<SavingsChartPoint[]>({
+    const { locale } = useLocale();
+    const select = useCallback(
+        (points: APYHistoryPoint[]): SavingsChartPoint[] =>
+            points.map((p) => {
+                const pct = p.apy * 100;
+                return {
+                    date: formatMonthDay(p.timestamp, locale),
+                    apy: pct.toFixed(2),
+                    value: pct,
+                };
+            }),
+        [locale]
+    );
+
+    return useQuery<APYHistoryPoint[], Error, SavingsChartPoint[]>({
         queryKey: ["savings-chart", vaultId, period],
         queryFn: async () => {
             if (!vaultId) return [];
             const res = await vaultsApi.getApyHistory(vaultId, period);
-            return (res.points ?? []).map((p) => {
-                const pct = p.apy * 100;
-                return {
-                    date: new Date(p.timestamp).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                    }),
-                    apy: pct.toFixed(2),
-                    value: pct,
-                };
-            });
+            return res.points ?? [];
         },
+        select,
         enabled: !!vaultId,
         staleTime: STALE_TIME_MS,
     });

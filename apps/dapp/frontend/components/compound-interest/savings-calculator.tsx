@@ -27,6 +27,7 @@ import { useToast } from "@/components/ui/toast/toast-provider";
 import { WidgetErrorBoundary } from "@/components/ui/error-boundary/error-boundary";
 import { exportCsv } from "@/lib/export/csv";
 import { exportPdf } from "@/lib/export/pdf";
+import { useLocale } from "@/context/locale-context";
 
 interface SavingsCalculatorProps {
   className?: string;
@@ -34,6 +35,7 @@ interface SavingsCalculatorProps {
 
 export function SavingsCalculator({ className }: SavingsCalculatorProps) {
   const { error: showError } = useToast();
+  const { locale, formatCurrency, formatNumber } = useLocale();
   
   const [formData, setFormData] = useState({
     initialDeposit: "1000",
@@ -141,6 +143,8 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
   // Export helpers (#918): reuse the existing lib/export CSV/PDF utilities,
   // shaping each timeline point as a "transaction" row so the calculator
   // doesn't need its own export format.
+  // Machine-facing CSV rows intentionally keep plain dot-decimal values
+  // (`toFixed(2)`) rather than locale-formatted strings.
   const projectionExportRows = (projectionQuery.data?.timeline ?? []).map((point) => ({
     date: `Month ${point.month}`,
     type: "Projected Balance",
@@ -165,6 +169,7 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
         totalWithdrawn: 0,
       },
       title: "Nester Savings Projection",
+      locale,
     });
   };
 
@@ -344,13 +349,13 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                   <div className="bg-green-50 rounded-lg p-4">
                     <p className="text-sm text-green-700 mb-1">Final Balance</p>
                     <p className="text-xl font-bold text-green-800">
-                      ${formatProjectionAmount(projectionQuery.data.summary.final_balance)}
+                      ${formatProjectionAmount(projectionQuery.data.summary.final_balance, locale)}
                     </p>
                   </div>
                   <div className="bg-blue-50 rounded-lg p-4">
                     <p className="text-sm text-blue-700 mb-1">Total Yield</p>
                     <p className="text-xl font-bold text-blue-800">
-                      ${formatProjectionAmount(projectionQuery.data.summary.total_yield)}
+                      ${formatProjectionAmount(projectionQuery.data.summary.total_yield, locale)}
                     </p>
                   </div>
                 </div>
@@ -359,7 +364,7 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                   <div className="bg-gray-50 rounded-lg p-4">
                     <p className="text-sm text-gray-700 mb-1">Total Deposited</p>
                     <p className="text-lg font-semibold text-gray-800">
-                      ${formatProjectionAmount(projectionQuery.data.summary.total_deposited)}
+                      ${formatProjectionAmount(projectionQuery.data.summary.total_deposited, locale)}
                     </p>
                   </div>
                   <div className="bg-purple-50 rounded-lg p-4">
@@ -390,7 +395,7 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                       <Tooltip 
                         formatter={(value, name) => [
                           typeof value === "number"
-                            ? `$${value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+                            ? formatCurrency(value, "USD")
                             : String(value ?? ""),
                           String(name) === "total" ? "Total Balance" : String(name) === "principal" ? "Principal" : "Yield"
                         ]}
@@ -436,7 +441,7 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                       <div className={`rounded-lg p-4 mb-4 ${successTone.bg}`}>
                         <div className="flex items-baseline justify-between">
                           <p className={`text-sm ${successTone.text}`}>
-                            Chance of reaching ${formatProjectionAmount(goalSuccess.target_amount)} by month {goalSuccess.deadline_months}
+                            Chance of reaching ${formatProjectionAmount(goalSuccess.target_amount, locale)} by month {goalSuccess.deadline_months}
                           </p>
                           <span className={`text-xs font-semibold ${successTone.text}`}>{successTone.label}</span>
                         </div>
@@ -467,13 +472,13 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                               if (name === "range" && Array.isArray(value)) {
                                 const [lo, hi] = value as number[];
                                 return [
-                                  `$${lo.toLocaleString("en-US", { minimumFractionDigits: 0 })} – $${hi.toLocaleString("en-US", { minimumFractionDigits: 0 })}`,
+                                  `${formatCurrency(lo, "USD", { minimumFractionDigits: 0, maximumFractionDigits: 0 })} – ${formatCurrency(hi, "USD", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`,
                                   "P10–P90 range",
                                 ];
                               }
                               return [
                                 typeof value === "number"
-                                  ? `$${value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+                                  ? formatCurrency(value, "USD")
                                   : String(value ?? ""),
                                 "Median (P50)",
                               ];
@@ -511,7 +516,7 @@ export function SavingsCalculator({ className }: SavingsCalculatorProps) {
                     </div>
 
                     <p className="text-xs text-black/40 dark:text-white/40 mt-3">
-                      Based on {simulationQuery.data.path_count.toLocaleString()} simulated paths. Yield
+                      Based on {formatNumber(simulationQuery.data.path_count)} simulated paths. Yield
                       volatility: {simulationQuery.data.volatility_source === "historical" ? "this vault's real APY history" : "a default estimate (no vault history available)"}.
                       Contribution reliability: {simulationQuery.data.contribution_source === "schedule" ? "your active savings schedule" : "a default assumption for new savers"}.
                     </p>

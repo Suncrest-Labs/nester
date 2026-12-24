@@ -1,4 +1,6 @@
 import { apiRequest } from "@/lib/api/client";
+import type { Locale } from "@/lib/i18n/config";
+import { formatNumber } from "@/lib/i18n/format";
 
 export interface ProjectionPoint {
   month: number;
@@ -139,9 +141,9 @@ export function formatSuccessProbability(probability: number): string {
 
 // Helper functions for working with projection data
 
-export function formatProjectionAmount(amount: string): string {
+export function formatProjectionAmount(amount: string, locale: Locale = "en"): string {
   const num = parseFloat(amount);
-  return num.toLocaleString("en-US", {
+  return formatNumber(num, locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });

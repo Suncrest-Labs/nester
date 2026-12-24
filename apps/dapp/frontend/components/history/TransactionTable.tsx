@@ -5,6 +5,8 @@ import { Download, FileText, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SkeletonTable, LoadingRegion } from '@/components/ui/skeleton/skeleton';
 import { CopyButton } from '@/components/ui/copy-button';
+import { useLocale } from '@/context/locale-context';
+import { formatDateTime } from '@/lib/i18n/format';
 
 export interface Transaction {
   id: string;
@@ -32,6 +34,7 @@ interface Props {
 }
 
 const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExportCsv, onExportPdf, pdfDisabled }) => {
+  const { locale, formatNumber } = useLocale();
   const renderStatus = (status: Transaction['status']) => {
     const colors = {
       Confirmed: 'bg-green-100 text-green-800',
@@ -90,11 +93,11 @@ const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExp
         <tbody>
           {transactions.map((tx) => (
             <tr key={tx.id} className="border-b border-black/5 dark:border-white/5 last:border-0 hover:bg-black/5 dark:hover:bg-white/5">
-              <td className="px-4 py-2 text-sm text-gray-700">{new Date(tx.timestamp).toLocaleString()}</td>
+              <td className="px-4 py-2 text-sm text-gray-700">{formatDateTime(tx.timestamp, locale, { second: "2-digit" })}</td>
               <td className="px-4 py-2 text-sm text-gray-700">{tx.type}</td>
               <td className="px-4 py-2 text-sm text-gray-700">{tx.vaultName}</td>
               <td className="px-4 py-2 font-mono text-sm text-gray-700">
-                {Number(tx.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 })} {tx.asset}
+                {formatNumber(Number(tx.amount), { minimumFractionDigits: 2, maximumFractionDigits: 8 })} {tx.asset}
               </td>
               <td className="px-4 py-2">{renderStatus(tx.status)}</td>
               <td className="px-4 py-2">
