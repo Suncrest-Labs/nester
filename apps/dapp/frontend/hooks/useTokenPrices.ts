@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 
-export interface TokenPrices {
+/** USD per token. 0 means the feed has no quote; read it through priceOf(). */
+export type TokenPrices = {
     XLM: number;
     USDC: number;
-}
+};
 
 let cachedPrices: TokenPrices | null = null;
 let cacheTimestamp = 0;
