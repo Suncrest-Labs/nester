@@ -188,6 +188,14 @@ describe("Notification Center & Preferences Suite (#870)", () => {
                 category: "transactional",
                 priority: "transactional",
             });
+            expect(mapTypeToCategoryAndPriority("account_funded")).toEqual({
+                category: "transactional",
+                priority: "transactional",
+            });
+            expect(mapTypeToCategoryAndPriority("system_error")).toEqual({
+                category: "safety",
+                priority: "safety",
+            });
             expect(mapTypeToCategoryAndPriority("goal_milestone")).toEqual({
                 category: "nudge",
                 priority: "nudge",

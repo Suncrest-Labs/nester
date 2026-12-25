@@ -6,6 +6,8 @@ export type NotificationType =
     | "emergency_queue_fill"
     | "security_event"
     | "breaker_trip"
+    | "system_error"
+    | "account_funded"
     | "deposit_confirmed"
     | "withdrawal_processed"
     | "rebalance_event"
@@ -104,7 +106,9 @@ export function mapTypeToCategoryAndPriority(type: NotificationType): {
         case "emergency_queue_fill":
         case "security_event":
         case "breaker_trip":
+        case "system_error":
             return { category: "safety", priority: "safety" };
+        case "account_funded":
         case "deposit_confirmed":
         case "withdrawal_processed":
         case "rebalance_event":

@@ -3,7 +3,7 @@
 import { useWallet, type WalletInfo } from "@/components/wallet-provider";
 import { resolvePostConnectPath } from "@/lib/return-to";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowRight, Loader2, AlertCircle, ChevronDown, CheckCircle2, Wallet } from "lucide-react";
+import { ArrowRight, Loader2, AlertCircle, ChevronDown, CheckCircle2, Wallet, ExternalLink } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -12,8 +12,46 @@ import { truncateAddress } from "@/lib/utils";
 import { usePortfolio } from "@/components/portfolio-provider";
 import { useNotifications } from "@/components/notifications-provider";
 import { useNetwork } from "@/hooks/useNetwork";
+import { useDepositPreflight } from "@/hooks/useDepositPreflight";
+import { addUsdcTrustline } from "@/lib/stellar/preflight";
+import { formatTransactionError } from "@/lib/stellar/errorMessages";
 
 const FEATURED_IDS = config.featuredWallets;
+const TESTNET_USDC_FAUCET_URL = "https://faucet.circle.com/";
+
+async function extractFriendbotError(response: Response): Promise<string> {
+    try {
+        const text = await response.text();
+        if (text) {
+            try {
+                const body = JSON.parse(text) as {
+                    detail?: unknown;
+                    title?: unknown;
+                    message?: unknown;
+                };
+                const detail =
+                    typeof body.detail === "string" && body.detail.trim()
+                        ? body.detail.trim()
+                        : typeof body.message === "string" && body.message.trim()
+                          ? body.message.trim()
+                          : typeof body.title === "string" && body.title.trim()
+                            ? body.title.trim()
+                            : null;
+                if (detail) {
+                    if (/createAccountAlreadyExist|op_already_exists/i.test(detail)) {
+                        return `Account is already funded on testnet (${detail}).`;
+                    }
+                    return detail;
+                }
+            } catch {
+                return text.trim();
+            }
+        }
+    } catch {
+        // Fall back to HTTP status message below
+    }
+    return `Failed to fund account (HTTP ${response.status}).`;
+}
 
 function WalletGridCard({
     wallet,
@@ -104,13 +142,15 @@ export function ConnectWallet() {
     const router = useRouter();
     const { currentNetwork } = useNetwork();
     const { connect, isConnecting, wallets, walletsLoaded, isConnected, address, disconnect } = useWallet();
-    const { balances, applyBalanceUpdate } = usePortfolio();
+    const { balances, refreshBalances } = usePortfolio();
     const { addNotification } = useNotifications();
 
     const [error, setError] = useState<string | null>(null);
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [showAll, setShowAll] = useState(false);
     const [isFunding, setIsFunding] = useState(false);
+    const [addingTrustline, setAddingTrustline] = useState(false);
+    const [trustlineError, setTrustlineError] = useState<string | null>(null);
     // The disconnected screen offers one Connect button; the wallet picker is
     // revealed only after the user asks for it, so a first-time visitor is not
     // handed a grid of wallets they may not have installed.
@@ -118,6 +158,18 @@ export function ConnectWallet() {
 
     const isTestnet = currentNetwork.id === 'testnet';
     const totalBalance = balances.USDC + balances.XLM + balances.USDT;
+
+    const {
+        result: usdcPreflight,
+        refresh: refreshPreflight,
+        horizonUrl,
+        networkPassphrase,
+    } = useDepositPreflight({
+        address,
+        asset: "USDC",
+        amount: 0,
+        enabled: isConnected && isTestnet && !!address,
+    });
 
     const handleSelect = async (walletId: string) => {
         setError(null);
@@ -134,31 +186,51 @@ export function ConnectWallet() {
     };
 
     const fundTestnetAccount = async () => {
-        if (!address) return;
+        if (!address || !isTestnet) return;
         setIsFunding(true);
         try {
             const friendbotUrl = currentNetwork.friendbotUrl || 'https://friendbot.stellar.org';
-            const response = await fetch(`${friendbotUrl}?addr=${address}`);
-            if (!response.ok) throw new Error("Failed to fund account");
-            
-            // Give 10000 USDC and 1000 XLM for testing
-            applyBalanceUpdate("USDC", balances.USDC + 10000);
-            applyBalanceUpdate("XLM", balances.XLM + 1000);
-            
+            const response = await fetch(`${friendbotUrl}?addr=${encodeURIComponent(address)}`);
+            if (!response.ok) {
+                const reason = await extractFriendbotError(response);
+                throw new Error(reason);
+            }
+
+            await refreshBalances();
+            refreshPreflight();
+
             addNotification({
                 title: "Account Funded",
-                message: "Account funded successfully via Friendbot",
-                type: "deposit_confirmed"
+                message: "Testnet account funded with XLM via Friendbot. Balances refreshed from Horizon.",
+                type: "account_funded",
             });
         } catch (err) {
+            const message =
+                err instanceof Error && err.message
+                    ? err.message
+                    : "Failed to fund account. Please try again later.";
             addNotification({
                 title: "Funding Failed",
-                message: "Failed to fund account. Please try again later.",
-                type: "deposit_confirmed"
+                message,
+                type: "system_error",
             });
-            console.error(err);
         } finally {
             setIsFunding(false);
+        }
+    };
+
+    const handleAddUsdcTrustline = async () => {
+        if (!address || !isTestnet) return;
+        setAddingTrustline(true);
+        setTrustlineError(null);
+        try {
+            await addUsdcTrustline({ horizonUrl, networkPassphrase, address });
+            refreshPreflight();
+            await refreshBalances();
+        } catch (err) {
+            setTrustlineError(formatTransactionError(err));
+        } finally {
+            setAddingTrustline(false);
         }
     };
 
@@ -250,9 +322,10 @@ export function ConnectWallet() {
                                     </p>
                                 </div>
 
-                                {totalBalance === 0 && isTestnet && (
+                                {isTestnet && totalBalance === 0 && (
                                     <div className="w-full mb-4">
                                         <button
+                                            type="button"
                                             onClick={fundTestnetAccount}
                                             disabled={isFunding}
                                             className="w-full flex items-center justify-center gap-2 rounded-xl border border-brand-purple/30 bg-brand-purple/5 px-4 py-3 text-sm font-medium text-brand-purple transition-colors hover:bg-brand-purple/10 disabled:opacity-50"
@@ -264,6 +337,39 @@ export function ConnectWallet() {
                                             )}
                                             {isFunding ? "Funding..." : "Fund with Friendbot"}
                                         </button>
+                                    </div>
+                                )}
+
+                                {isTestnet && usdcPreflight?.status === "no_trustline" && (
+                                    <div
+                                        data-testid="testnet-usdc-onboarding"
+                                        className="w-full mb-4 rounded-xl border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/30 p-3.5 text-left"
+                                    >
+                                        <p className="text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                                            Friendbot funds XLM only. Add a USDC trustline to receive and deposit testnet USDC.
+                                        </p>
+                                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={handleAddUsdcTrustline}
+                                                disabled={addingTrustline}
+                                                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                                            >
+                                                {addingTrustline ? "Adding trustline…" : "Add USDC trustline"}
+                                            </button>
+                                            <a
+                                                href={TESTNET_USDC_FAUCET_URL}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1 text-xs font-medium text-brand-purple hover:underline"
+                                            >
+                                                Get testnet USDC
+                                                <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                        </div>
+                                        {trustlineError && (
+                                            <p className="mt-2 text-xs text-destructive">{trustlineError}</p>
+                                        )}
                                     </div>
                                 )}
 
