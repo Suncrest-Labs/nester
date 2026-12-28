@@ -123,13 +123,13 @@ function Card({ project }: { project: typeof projects[0] }) {
                 >
                     {project.avatar}
                 </div>
-                <Star className="w-3.5 h-3.5 text-white/20 group-hover:text-white/40 transition-colors" />
+                <Star aria-hidden="true" className="w-3.5 h-3.5 text-white/20 group-hover:text-white/40 transition-colors" />
             </div>
             <div>
                 <p className="text-white text-sm font-semibold leading-snug">{project.name}</p>
-                <p className="text-white/40 text-[0.7rem] font-medium mt-0.5 uppercase tracking-wider">{project.tag}</p>
+                <p className="text-white/60 text-[0.7rem] font-medium mt-0.5 uppercase tracking-wider">{project.tag}</p>
             </div>
-            <p className="text-white/50 text-xs leading-relaxed flex-1">{project.desc}</p>
+            <p className="text-white/60 text-xs leading-relaxed flex-1">{project.desc}</p>
 
             <button className="flex items-center gap-1.5 self-start text-xs font-medium text-white/70 hover:text-white transition-colors py-1.5 select-none rounded-md group/btn mt-1">
                 Website
@@ -227,7 +227,7 @@ export function Ecosystem() {
                                 border-b lg:border-b-0 border-white/[0.07]
                                 ecosystem-text-panel">
                     <div>
-                        <p className="text-white/40 text-xs tracking-[0.2em] uppercase font-medium mb-4">
+                        <p className="text-white/60 text-xs tracking-[0.2em] uppercase font-medium mb-4">
                             Ecosystem
                         </p>
                         <h2 className="text-white text-[1.6rem] sm:text-[2rem] md:text-[2.4rem] lg:text-[2.75rem] font-light leading-[1.2] tracking-tight font-sans">
@@ -259,7 +259,7 @@ export function Ecosystem() {
                                     <p className="font-sans text-white/70 text-xs tracking-wider uppercase font-semibold mb-1">
                                         {f.label}
                                     </p>
-                                    <p className="text-white/35 text-sm leading-relaxed">{f.desc}</p>
+                                    <p className="text-white/60 text-sm leading-relaxed">{f.desc}</p>
                                 </div>
                             </div>
                         ))}
