@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +18,8 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/activity"
+	"github.com/suncrestlabs/nester/apps/api/pkg/listquery"
+	logpkg "github.com/suncrestlabs/nester/apps/api/pkg/logger"
 )
 
 type stubActivityLister struct {
@@ -277,5 +282,135 @@ func TestActivityHandler_Summary_Errors(t *testing.T) {
 	status, body := getActivitySummary(t, &stubActivityLister{err: errors.New("secret db detail")}, "")
 	if status != http.StatusInternalServerError || strings.Contains(body, "secret") {
 		t.Errorf("repository failure: status = %d, body = %s", status, body)
+	}
+}
+
+func TestActivityHandler_List_Returns500AndLogsOnUnexpectedError(t *testing.T) {
+	userID := uuid.New()
+	injected := errors.New("pq: connection refused to vault_transactions")
+	h := NewActivityHandler(&stubActivityLister{err: injected})
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	var logBuf bytes.Buffer
+	testLogger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	handler := withAuthUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(logpkg.WithLogger(r.Context(), testLogger)))
+	}), userID)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/activity", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	rawBody := rec.Body.String()
+	for _, leak := range []string{"pq:", "connection refused", "vault_transactions"} {
+		if strings.Contains(rawBody, leak) {
+			t.Fatalf("response body leaked internal error text %q: %s", leak, rawBody)
+		}
+	}
+
+	var respBody struct {
+		Success bool `json:"success"`
+		Error   struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &respBody); err != nil {
+		t.Fatalf("decode error response: %v (body: %q)", err, rawBody)
+	}
+	if respBody.Success {
+		t.Fatalf("expected success=false, got true")
+	}
+	if respBody.Error.Code != "INTERNAL_ERROR" {
+		t.Fatalf("error.code = %q, want %q", respBody.Error.Code, "INTERNAL_ERROR")
+	}
+	if respBody.Error.Message != "internal server error" {
+		t.Fatalf("error.message = %q, want %q", respBody.Error.Message, "internal server error")
+	}
+
+	var logEntry map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &logEntry); err != nil {
+		t.Fatalf("expected JSON log line, got %q: %v", logBuf.String(), err)
+	}
+	if logEntry["level"] != "ERROR" {
+		t.Fatalf("log level = %v, want ERROR", logEntry["level"])
+	}
+	if logEntry["msg"] != "activity list failed" {
+		t.Fatalf("log msg = %v, want %q", logEntry["msg"], "activity list failed")
+	}
+	if logEntry["user_id"] != userID.String() {
+		t.Fatalf("log user_id = %v, want %q", logEntry["user_id"], userID.String())
+	}
+	if logEntry["error"] != injected.Error() {
+		t.Fatalf("log error = %v, want %q", logEntry["error"], injected.Error())
+	}
+}
+
+func TestActivityHandler_List_Returns400OnValidationSentinel(t *testing.T) {
+	userID := uuid.New()
+	sentinelErr := fmt.Errorf("%w: invalid cursor timestamp", listquery.ErrInvalidQuery)
+	h := NewActivityHandler(&stubActivityLister{err: sentinelErr})
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	var logBuf bytes.Buffer
+	testLogger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	handler := withAuthUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(logpkg.WithLogger(r.Context(), testLogger)))
+	}), userID)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/activity", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	var respBody struct {
+		Success bool `json:"success"`
+		Error   struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &respBody); err != nil {
+		t.Fatalf("decode error response: %v (body: %q)", err, rec.Body.String())
+	}
+	if respBody.Success {
+		t.Fatalf("expected success=false, got true")
+	}
+	if respBody.Error.Code != "VALIDATION_ERROR" {
+		t.Fatalf("error.code = %q, want %q", respBody.Error.Code, "VALIDATION_ERROR")
+	}
+	if !strings.Contains(respBody.Error.Message, "invalid cursor timestamp") {
+		t.Fatalf("error.message = %q, want substring %q", respBody.Error.Message, "invalid cursor timestamp")
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected no error log for validation error, got %q", logBuf.String())
+	}
+}
+
+func TestActivityHandler_List_RejectsInvalidCursor(t *testing.T) {
+	userID := uuid.New()
+	h := NewActivityHandler(&stubActivityLister{})
+	mux := http.NewServeMux()
+	h.Register(mux)
+	server := httptest.NewServer(withAuthUser(mux, userID))
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/v1/activity?cursor=not-a-valid-cursor!!!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 400 (body: %s)", resp.StatusCode, string(body))
 	}
 }
