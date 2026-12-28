@@ -42,6 +42,8 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    /** X-Request-ID of the response that failed, when there was one. */
+    public readonly requestId?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -94,7 +96,8 @@ async function performRefresh(): Promise<{ access_token: string }> {
     );
   }
 
-  setLastRequestId(res.headers.get("X-Request-ID"));
+  const requestId = res.headers.get("X-Request-ID") ?? undefined;
+  setLastRequestId(requestId);
 
   const body = await res.text();
   let json: ApiEnvelope<{ access_token: string }> | null = null;
@@ -114,6 +117,7 @@ async function performRefresh(): Promise<{ access_token: string }> {
       res.status,
       json?.error?.code ?? "SESSION_EXPIRED",
       json?.error?.message ?? "Session expired, please sign in again",
+      requestId,
     );
   }
 
@@ -126,6 +130,7 @@ async function performRefresh(): Promise<{ access_token: string }> {
       res.status,
       json?.error?.code ?? "REFRESH_UNAVAILABLE",
       json?.error?.message ?? "Could not refresh the session, please try again",
+      requestId,
     );
   }
 
@@ -135,14 +140,14 @@ async function performRefresh(): Promise<{ access_token: string }> {
 
 export async function apiRequest<T>(
   path: string,
-  init?: RequestInit,
+  init?: RequestInit & { raw?: boolean },
 ): Promise<T> {
   return apiFetch<T>(path, init);
 }
 
 async function apiFetch<T>(
   path: string,
-  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean },
+  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean; raw?: boolean },
 ): Promise<T> {
   const headers: Record<string, string> = {
     // Omit Content-Type for FormData bodies (e.g. KYC document uploads) so
@@ -170,7 +175,8 @@ async function apiFetch<T>(
     headers,
   });
 
-  setLastRequestId(res.headers.get("X-Request-ID"));
+  const requestId = res.headers.get("X-Request-ID") ?? undefined;
+  setLastRequestId(requestId);
 
   // A 401 on an authenticated request means the access token expired (it's
   // short-lived by design) — transparently refresh once and retry, rather
@@ -192,29 +198,64 @@ async function apiFetch<T>(
 
   // Handle non-JSON or empty responses
   const body = await res.text();
+  const hasBody = body.trim().length > 0;
   let json: ApiEnvelope<T> | null = null;
+  let parsed = false;
 
-  if (body.trim()) {
+  if (hasBody) {
     try {
       json = JSON.parse(body) as ApiEnvelope<T>;
+      parsed = true;
     } catch {
-      if (!res.ok) {
-        throw new ApiError(
-          res.status,
-          "INVALID_RESPONSE",
-          `API returned a non-JSON response`,
-        );
-      }
+      // Reported below, after the error-status check.
     }
   }
 
   if (!res.ok) {
+    if (hasBody && !parsed) {
+      throw new ApiError(
+        res.status,
+        "INVALID_RESPONSE",
+        "API returned a non-JSON response",
+        requestId,
+      );
+    }
     throw new ApiError(
       res.status,
       json?.error?.code ?? "UNKNOWN",
       json?.error?.message ??
         `API error ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`,
+      requestId,
     );
+  }
+
+  // Only HTTP 204 means "no content". An empty 200 on a route that answers
+  // with data hides a missing response, so reject it.
+  if (!hasBody) {
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    throw new ApiError(
+      res.status,
+      "INVALID_RESPONSE",
+      "API returned an empty response",
+      requestId,
+    );
+  }
+
+  if (!parsed) {
+    throw new ApiError(
+      res.status,
+      "INVALID_RESPONSE",
+      "API returned a non-JSON response",
+      requestId,
+    );
+  }
+
+  // Endpoints that answer with a bare payload instead of the
+  // { success, data } envelope opt out of envelope handling.
+  if (init?.raw) {
+    return json as unknown as T;
   }
 
   if (!json?.success) {
@@ -222,6 +263,7 @@ async function apiFetch<T>(
       res.status,
       json?.error?.code ?? "UNKNOWN",
       json?.error?.message ?? `API error ${res.status}`,
+      requestId,
     );
   }
 

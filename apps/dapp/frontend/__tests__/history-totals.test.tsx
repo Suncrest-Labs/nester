@@ -8,8 +8,12 @@ import { LocaleProvider } from "@/context/locale-context";
 import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals";
 import { activityApi } from "@/lib/api/activity";
 import { exportPdf } from "@/lib/export/pdf";
+import { getLastRequestId, setLastRequestId } from "@/lib/observability/request-id";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/dashboard/history",
+}));
 vi.mock("@/components/app-shell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -21,7 +25,13 @@ vi.mock("@/components/auth-provider", () => ({
 }));
 vi.mock("@/hooks/useVaults", () => ({ useVaults: () => ({ vaults: [] }) }));
 vi.mock("@/lib/export/pdf", () => ({ exportPdf: vi.fn() }));
-vi.mock("@/lib/api/activity", () => ({ activityApi: { summary: vi.fn() } }));
+vi.mock("@/lib/api/activity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/activity")>();
+  return {
+    ...actual,
+    activityApi: { ...actual.activityApi, summary: vi.fn() },
+  };
+});
 
 const SUMMARY = [
   { asset: "USDC", deposited: "1250.0000000", withdrawn: "40.5", yield: "0" },
@@ -124,5 +134,39 @@ describe("statement text", () => {
     expect(formatStatementPeriod("2026-01-01", "2026-01-31")).toBe("2026-01-01 to 2026-01-31");
     expect(formatStatementPeriod(undefined, "2026-01-31")).toBe("Up to 2026-01-31");
     expect(formatStatementPeriod("", "")).toBe("All dates");
+  });
+});
+
+describe("history error request ID", () => {
+  it("shows the failed activity request's own ID, not the last global one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        // Hold the body pending so the mock can record the summary's ID after
+        // apiFetch has already captured the activity response headers.
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              setTimeout(() => {
+                setLastRequestId("summary-id");
+                controller.enqueue(encoder.encode("down"));
+                controller.close();
+              }, 0);
+            },
+          }),
+          {
+            status: 500,
+            headers: { "Content-Type": "text/plain", "X-Request-ID": "activity-id" },
+          },
+        );
+      }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText("Request ID: activity-id")).toBeInTheDocument();
+    expect(screen.queryByText("Request ID: summary-id")).not.toBeInTheDocument();
+    expect(getLastRequestId()).toBe("summary-id");
   });
 });

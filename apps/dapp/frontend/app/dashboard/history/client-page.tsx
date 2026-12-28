@@ -13,28 +13,14 @@ import { useLocale } from "@/context/locale-context";
 import { useActivitySummary } from "@/hooks/useActivitySummary";
 import { useVaults } from "@/hooks/useVaults";
 import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals";
-import { getStoredToken } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/client";
+import {
+  listActivity,
+  type ActivityListResponse,
+  type ActivityTransaction as Transaction,
+} from "@/lib/api/activity";
 import { AppShell } from "@/components/app-shell";
 import { motion } from "framer-motion";
-
-interface ActivityResponse {
-  data: Transaction[];
-  nextCursor?: string | null;
-  prevCursor?: string | null;
-}
-
-interface Transaction {
-  id: string;
-  timestamp: string;
-  type: "Deposit" | "Withdrawal" | "Rebalance" | "Yield Earned";
-  vaultName: string;
-  amount: string; // exact decimal string from the API, e.g. "123.45" (#1223)
-  asset: string;
-  status: "Confirmed" | "Pending" | "Failed";
-  txHash?: string;
-  shares?: string;
-  sharePrice?: string;
-}
 
 const SUMMARY_CARDS = [
   { label: "Total Deposited", field: "deposited" },
@@ -68,6 +54,7 @@ export default function HistoryPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
 
   const filterParams = () => {
     const params = new URLSearchParams();
@@ -92,26 +79,32 @@ export default function HistoryPage() {
   };
 
   useEffect(() => {
+    if (!isConnected) return;
+    const controller = new AbortController();
     const fetchData = async () => {
       setLoading(true);
       setError(null);
+      setErrorRequestId(null);
       try {
         const query = buildQuery();
-        const res = await fetch(`/api/v1/activity?${query}`, {
-          headers: { Authorization: `Bearer ${getStoredToken()}` },
+        const json: ActivityListResponse = await listActivity(query, {
+          signal: controller.signal,
         });
-        if (!res.ok) throw new Error(`Error ${res.status}`);
-        const json: ActivityResponse = await res.json();
-        setTransactions(json.data);
+        setTransactions(json.data ?? []);
         setNextCursor(json.nextCursor ?? null);
         setPrevCursor(json.prevCursor ?? null);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Unexpected error");
+        if (controller.signal.aborted) return;
+        setError("Couldn't load your history. Retry");
+        // Use the ID of this failed response, not the global last-seen ID:
+        // the summary request runs concurrently and can overwrite it.
+        setErrorRequestId(err instanceof ApiError ? err.requestId ?? null : null);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    if (isConnected) fetchData();
+    void fetchData();
+    return () => controller.abort();
   }, [isConnected, filters, cursor]);
 
   const filteredTransactions = useMemo(() => {
@@ -197,6 +190,7 @@ export default function HistoryPage() {
         transactions={filteredTransactions}
         loading={loading}
         error={error ?? undefined}
+        errorRequestId={errorRequestId ?? undefined}
         onExportCsv={handleCsvExport}
         onExportPdf={handlePdfExport}
         pdfDisabled={!summary}
