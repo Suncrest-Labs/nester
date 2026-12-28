@@ -39,10 +39,19 @@ func (f *fakeDriftQuerier) GetDriftState(_ context.Context, _ uuid.UUID) (servic
 	return f.state, nil
 }
 
+type fakeVaultOwnerChecker struct {
+	ownerID uuid.UUID
+}
+
+func (f *fakeVaultOwnerChecker) OwnerIDForVault(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
+	return f.ownerID, nil
+}
+
 func newAnalyticsTestServer(svc VaultAnalyticsQuerier, drift DriftStateQuerier) *httptest.Server {
+	ownerID := uuid.New()
 	mux := http.NewServeMux()
-	NewVaultAnalyticsHandler(svc, drift).Register(mux)
-	return httptest.NewServer(mux)
+	NewVaultAnalyticsHandler(svc, drift, &fakeVaultOwnerChecker{ownerID: ownerID}).Register(mux)
+	return httptest.NewServer(fakeAuthMiddleware(ownerID)(mux))
 }
 
 func TestVaultAnalyticsHandler_AttachesDriftStateWhenWired(t *testing.T) {

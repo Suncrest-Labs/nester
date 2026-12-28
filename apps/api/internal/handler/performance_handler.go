@@ -11,8 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	perfdom "github.com/suncrestlabs/nester/apps/api/internal/domain/performance"
-	"github.com/suncrestlabs/nester/apps/api/internal/auth"
-	vaultdom "github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
 	logpkg "github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
@@ -25,34 +23,6 @@ type PerformanceService interface {
 	History(ctx context.Context, vaultID uuid.UUID, since time.Time) ([]perfdom.Snapshot, error)
 	APY(ctx context.Context, vaultID uuid.UUID) (map[perfdom.Period]float64, error)
 	GetAPYHistory(ctx context.Context, vaultID uuid.UUID, period, interval string) (perfdom.APYHistoryResponse, error)
-}
-
-// VaultOwnershipChecker lets the handler verify vault ownership without
-// depending on the full vault service.
-type VaultOwnershipChecker interface {
-	// OwnerIDForVault returns the uuid.UUID owner of the given vault, or
-	// vaultdom.ErrVaultNotFound when the vault does not exist.
-	OwnerIDForVault(ctx context.Context, vaultID uuid.UUID) (uuid.UUID, error)
-}
-
-// vaultGetterForOwnership is the minimal repo surface we need.
-type vaultGetterForOwnership interface {
-	GetVault(ctx context.Context, id uuid.UUID) (vaultdom.Vault, error)
-}
-
-// VaultOwnerAdapter wraps any type that can GetVault and exposes OwnerIDForVault.
-type VaultOwnerAdapter struct{ repo vaultGetterForOwnership }
-
-func NewVaultOwnerAdapter(repo vaultGetterForOwnership) *VaultOwnerAdapter {
-	return &VaultOwnerAdapter{repo: repo}
-}
-
-func (a *VaultOwnerAdapter) OwnerIDForVault(ctx context.Context, vaultID uuid.UUID) (uuid.UUID, error) {
-	v, err := a.repo.GetVault(ctx, vaultID)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return v.UserID, nil
 }
 
 type PerformanceHandler struct {
@@ -82,9 +52,8 @@ func (h *PerformanceHandler) Register(mux *http.ServeMux) {
 }
 
 func (h *PerformanceHandler) summary(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 	out, err := h.service.Summary(r.Context(), vaultID)
@@ -96,9 +65,8 @@ func (h *PerformanceHandler) summary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PerformanceHandler) history(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -122,9 +90,8 @@ func (h *PerformanceHandler) history(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PerformanceHandler) apy(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 	apy, err := h.service.APY(r.Context(), vaultID)
@@ -153,28 +120,8 @@ func parsePeriodDays(period string) (int, error) {
 }
 
 func (h *PerformanceHandler) apyHistory(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
-		return
-	}
-
-	// Auth check
-	user, ok := auth.GetUserFromContext(r.Context())
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
 	if !ok {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "authentication required"))
-		return
-	}
-	userID, err := uuid.Parse(user.ID)
-	if err != nil {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "invalid user identity"))
-		return
-	}
-
-	// Ownership check — return 404 (not 403) to avoid vault-existence oracle
-	ownerID, err := h.vaultOwner.OwnerIDForVault(r.Context(), vaultID)
-	if err != nil || ownerID != userID {
-		response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "NOT_FOUND", "vault not found"))
 		return
 	}
 

@@ -24,6 +24,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratedb "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/suncrestlabs/nester/apps/api/internal/alerts/adminevents"
 	"github.com/suncrestlabs/nester/apps/api/internal/auth"
 	"github.com/suncrestlabs/nester/apps/api/internal/breaker"
 	"github.com/suncrestlabs/nester/apps/api/internal/cache"
@@ -54,7 +55,6 @@ import (
 	performancesvc "github.com/suncrestlabs/nester/apps/api/internal/service/performance"
 	tvlsvc "github.com/suncrestlabs/nester/apps/api/internal/service/tvl"
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
-	"github.com/suncrestlabs/nester/apps/api/internal/alerts/adminevents"
 	stellarpkg "github.com/suncrestlabs/nester/apps/api/internal/stellar"
 	"github.com/suncrestlabs/nester/apps/api/internal/telemetry"
 	"github.com/suncrestlabs/nester/apps/api/internal/valuation"
@@ -785,7 +785,7 @@ func run() error {
 
 	tvlRepository := postgres.NewTVLRepository(db)
 	tvlService := tvlsvc.NewService(tvlRepository, vaultRepository)
-	tvlHandler := handler.NewTVLHandler(tvlService)
+	tvlHandler := handler.NewTVLHandler(tvlService, handler.NewVaultOwnerAdapter(vaultRepository))
 
 	tvlTracker := tvlsvc.NewTracker(
 		tvlRepository,
@@ -1036,7 +1036,7 @@ func run() error {
 
 	// Risk service
 	riskService := services.NewRiskService(vaultRepository, db)
-	riskHandler := handler.NewRiskHandler(riskService)
+	riskHandler := handler.NewRiskHandler(riskService, handler.NewVaultOwnerAdapter(vaultRepository))
 	riskHandler.Register(mux)
 
 	// Yield opportunities (DeFiLlama Stellar pools)
@@ -1085,7 +1085,7 @@ func run() error {
 	// Vault analytics (APY volatility, Sharpe, Sortino, drawdown, win rate,
 	// plus live APY-drift state from apyDriftDetector above).
 	vaultAnalyticsSvc := service.NewVaultAnalyticsService(performanceRepository)
-	vaultAnalyticsHandler := handler.NewVaultAnalyticsHandler(vaultAnalyticsSvc, apyDriftDetector)
+	vaultAnalyticsHandler := handler.NewVaultAnalyticsHandler(vaultAnalyticsSvc, apyDriftDetector, handler.NewVaultOwnerAdapter(vaultRepository))
 	vaultAnalyticsHandler.Register(mux)
 
 	// Protocol health checker — alerts users when a protocol's TVL drops >20% in 24h.
@@ -2092,10 +2092,10 @@ func run() error {
 		adminevents.NewSuppressions(nil),
 		baseLogger,
 	)
-		stellarpkg.StartEventIndexer(shutdownCtx, baseLogger, db, systemStateRepository, stellarpkg.IndexerOptions{
-		RPCURL:          cfg.Stellar().RPCURL(),
-		HTTPClient:      chainBreakers.client(appMetrics, stellarpkg.IndexerRequestTimeout, metrics.UpstreamSorobanRPC),
-		RPCOptions:      sorobanRPCOptions,
+	stellarpkg.StartEventIndexer(shutdownCtx, baseLogger, db, systemStateRepository, stellarpkg.IndexerOptions{
+		RPCURL:             cfg.Stellar().RPCURL(),
+		HTTPClient:         chainBreakers.client(appMetrics, stellarpkg.IndexerRequestTimeout, metrics.UpstreamSorobanRPC),
+		RPCOptions:         sorobanRPCOptions,
 		Recorder:           indexerFreshness,
 		DepositObserver:    savingsGamificationSvc,
 		AdminEventObserver: adminEventAlerts,
@@ -2456,10 +2456,10 @@ type healthDeps struct {
 	horizonURL      string
 	rpcURL          string
 	secondaryRPCURL string
-	startedAt    time.Time
-	environment  string
-	buildVersion string
-	buildCommit  string
+	startedAt       time.Time
+	environment     string
+	buildVersion    string
+	buildCommit     string
 
 	// breakers is keyed by upstream; nil entries mean that dependency is not
 	// guarded. The probes below deliberately do NOT go through these clients:
@@ -2669,13 +2669,13 @@ type redisStatus struct {
 }
 
 type detailedHealthResponse struct {
-	Status      string           `json:"status"`
-	Environment string           `json:"environment"`
-	Version     string           `json:"version"`
-	Commit      string           `json:"commit"`
-	UptimeSecs  int64            `json:"uptime_seconds"`
-	Database    dbStatus         `json:"database"`
-	Redis       redisStatus      `json:"redis"`
+	Status              string            `json:"status"`
+	Environment         string            `json:"environment"`
+	Version             string            `json:"version"`
+	Commit              string            `json:"commit"`
+	UptimeSecs          int64             `json:"uptime_seconds"`
+	Database            dbStatus          `json:"database"`
+	Redis               redisStatus       `json:"redis"`
 	Horizon             dependencyStatus  `json:"horizon"`
 	SorobanRPC          dependencyStatus  `json:"soroban_rpc"`
 	SorobanRPCSecondary *dependencyStatus `json:"soroban_rpc_secondary,omitempty"`

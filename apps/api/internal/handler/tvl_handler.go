@@ -20,11 +20,12 @@ type TVLService interface {
 }
 
 type TVLHandler struct {
-	service TVLService
+	service    TVLService
+	vaultOwner VaultOwnershipChecker
 }
 
-func NewTVLHandler(service TVLService) *TVLHandler {
-	return &TVLHandler{service: service}
+func NewTVLHandler(service TVLService, vaultOwner VaultOwnershipChecker) *TVLHandler {
+	return &TVLHandler{service: service, vaultOwner: vaultOwner}
 }
 
 func (h *TVLHandler) Register(mux *http.ServeMux) {
@@ -42,9 +43,8 @@ func (h *TVLHandler) aggregate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TVLHandler) byVault(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 

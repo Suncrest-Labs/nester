@@ -3,7 +3,6 @@ package handler
 import (
 	"net/http"
 
-	"github.com/google/uuid"
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
 	"github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
@@ -11,11 +10,13 @@ import (
 
 type RiskHandler struct {
 	riskService *services.RiskService
+	vaultOwner  VaultOwnershipChecker
 }
 
-func NewRiskHandler(riskService *services.RiskService) *RiskHandler {
+func NewRiskHandler(riskService *services.RiskService, vaultOwner VaultOwnershipChecker) *RiskHandler {
 	return &RiskHandler{
 		riskService: riskService,
+		vaultOwner:  vaultOwner,
 	}
 }
 
@@ -26,10 +27,8 @@ func (h *RiskHandler) Register(mux *http.ServeMux) {
 }
 
 func (h *RiskHandler) getVaultRisk(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -48,10 +47,8 @@ func (h *RiskHandler) getVaultRisk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RiskHandler) getRiskHistory(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -72,10 +69,8 @@ func (h *RiskHandler) getRiskHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RiskHandler) refreshRiskScore(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
