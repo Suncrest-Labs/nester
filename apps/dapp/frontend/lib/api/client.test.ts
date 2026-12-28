@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { apiRequest, ApiError } from "@/lib/api/client";
 import { setAccessToken, getAccessToken } from "@/lib/auth/token-store";
-import { setLastRequestId, resetLastRequestId } from "@/lib/observability/request-id";
+import { getLastRequestId, setLastRequestId, resetLastRequestId } from "@/lib/observability/request-id";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -164,14 +164,29 @@ describe("apiFetch response parsing and request IDs", () => {
   it("stores the failed response's X-Request-ID on ApiError", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ success: false, error: { code: "BOOM", message: "failed" } }), {
-        status: 500,
-        headers: { "Content-Type": "application/json", "X-Request-ID": "activity-id" },
-      })),
+      vi.fn(async () => {
+        // Hold the body pending so the concurrent summary response records its
+        // ID as the global last one only after the activity headers are read.
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              setTimeout(() => {
+                setLastRequestId("summary-id");
+                controller.enqueue(
+                  encoder.encode(JSON.stringify({ success: false, error: { code: "BOOM", message: "failed" } })),
+                );
+                controller.close();
+              }, 0);
+            },
+          }),
+          {
+            status: 500,
+            headers: { "Content-Type": "application/json", "X-Request-ID": "activity-id" },
+          },
+        );
+      }),
     );
-
-    // Another concurrent response records its own ID as the global last one.
-    setLastRequestId("summary-id");
 
     let caught: unknown;
     try {
@@ -182,6 +197,7 @@ describe("apiFetch response parsing and request IDs", () => {
 
     expect(caught).toBeInstanceOf(ApiError);
     expect((caught as ApiError).requestId).toBe("activity-id");
+    expect(getLastRequestId()).toBe("summary-id");
 
     vi.unstubAllGlobals();
   });

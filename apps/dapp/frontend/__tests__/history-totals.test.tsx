@@ -8,7 +8,7 @@ import { LocaleProvider } from "@/context/locale-context";
 import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals";
 import { activityApi } from "@/lib/api/activity";
 import { exportPdf } from "@/lib/export/pdf";
-import { setLastRequestId } from "@/lib/observability/request-id";
+import { getLastRequestId, setLastRequestId } from "@/lib/observability/request-id";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -142,12 +142,24 @@ describe("history error request ID", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
-        // The concurrently loaded summary records its ID as the global last one.
-        setLastRequestId("summary-id");
-        return new Response("down", {
-          status: 500,
-          headers: { "Content-Type": "text/plain", "X-Request-ID": "activity-id" },
-        });
+        // Hold the body pending so the mock can record the summary's ID after
+        // apiFetch has already captured the activity response headers.
+        const encoder = new TextEncoder();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              setTimeout(() => {
+                setLastRequestId("summary-id");
+                controller.enqueue(encoder.encode("down"));
+                controller.close();
+              }, 0);
+            },
+          }),
+          {
+            status: 500,
+            headers: { "Content-Type": "text/plain", "X-Request-ID": "activity-id" },
+          },
+        );
       }),
     );
 
@@ -155,5 +167,6 @@ describe("history error request ID", () => {
 
     expect(await screen.findByText("Request ID: activity-id")).toBeInTheDocument();
     expect(screen.queryByText("Request ID: summary-id")).not.toBeInTheDocument();
+    expect(getLastRequestId()).toBe("summary-id");
   });
 });
