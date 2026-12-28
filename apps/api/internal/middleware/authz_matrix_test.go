@@ -159,6 +159,7 @@ var authzMatrix = []AuthzRoute{
 	{Method: "PUT", Path: "/api/v1/admin/maintenance", RequireRole: "admin"},
 
 	// analytics
+	{Method: "GET", Path: "/api/v1/analytics/me"},
 	{Method: "GET", Path: "/api/v1/analytics/protocols/comparison"},
 	{Method: "GET", Path: "/api/v1/analytics/users/00000000-0000-0000-0000-000000000000"},
 
