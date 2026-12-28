@@ -19,7 +19,6 @@ import {
   type ActivityListResponse,
   type ActivityTransaction as Transaction,
 } from "@/lib/api/activity";
-import { getLastRequestId } from "@/lib/observability/request-id";
 import { AppShell } from "@/components/app-shell";
 import { motion } from "framer-motion";
 
@@ -97,7 +96,9 @@ export default function HistoryPage() {
       } catch (err) {
         if (controller.signal.aborted) return;
         setError("Couldn't load your history. Retry");
-        setErrorRequestId(err instanceof ApiError ? getLastRequestId() ?? null : null);
+        // Use the ID of this failed response, not the global last-seen ID:
+        // the summary request runs concurrently and can overwrite it.
+        setErrorRequestId(err instanceof ApiError ? err.requestId ?? null : null);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }

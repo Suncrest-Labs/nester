@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { apiRequest, ApiError } from "@/lib/api/client";
 import { setAccessToken, getAccessToken } from "@/lib/auth/token-store";
+import { setLastRequestId, resetLastRequestId } from "@/lib/observability/request-id";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -148,6 +149,137 @@ describe("apiFetch transparent refresh", () => {
 
     await expect(apiRequest("/vaults/123")).rejects.toBeInstanceOf(ApiError);
     expect(getAccessToken()).toBe("expired-access-token");
+
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("apiFetch response parsing and request IDs", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setAccessToken("access-token");
+    resetLastRequestId();
+  });
+
+  it("stores the failed response's X-Request-ID on ApiError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ success: false, error: { code: "BOOM", message: "failed" } }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", "X-Request-ID": "activity-id" },
+      })),
+    );
+
+    // Another concurrent response records its own ID as the global last one.
+    setLastRequestId("summary-id");
+
+    let caught: unknown;
+    try {
+      await apiRequest("/activity");
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).requestId).toBe("activity-id");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("stores the refresh response's X-Request-ID when the refresh fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/refresh")) {
+          return new Response(JSON.stringify({ success: false, error: { code: "UNAVAILABLE", message: "down" } }), {
+            status: 503,
+            headers: { "Content-Type": "application/json", "X-Request-ID": "refresh-id" },
+          });
+        }
+        return new Response(JSON.stringify({ success: false, error: { code: "UNAUTHORIZED", message: "expired" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json", "X-Request-ID": "auth-id" },
+        });
+      }),
+    );
+
+    let caught: unknown;
+    try {
+      await apiRequest("/vaults");
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).status).toBe(503);
+    expect((caught as ApiError).requestId).toBe("refresh-id");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects a raw non-JSON response instead of resolving null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<!doctype html><html></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html", "X-Request-ID": "html-id" },
+      })),
+    );
+
+    let caught: unknown;
+    try {
+      await apiRequest("/activity", { raw: true });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).status).toBe(200);
+    expect((caught as ApiError).code).toBe("INVALID_RESPONSE");
+    expect((caught as ApiError).requestId).toBe("html-id");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("returns a bare JSON payload in raw mode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(200, { data: [], nextCursor: null })),
+    );
+
+    await expect(apiRequest("/activity", { raw: true })).resolves.toEqual({ data: [], nextCursor: null });
+
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects an empty HTTP 200 response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 200 })),
+    );
+
+    let caught: unknown;
+    try {
+      await apiRequest("/yields");
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).code).toBe("INVALID_RESPONSE");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("accepts an empty HTTP 204 response, raw or enveloped", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+
+    await expect(apiRequest("/yields/bookmarks/x", { method: "DELETE" })).resolves.toBeUndefined();
+    await expect(apiRequest("/activity", { raw: true })).resolves.toBeUndefined();
 
     vi.unstubAllGlobals();
   });
