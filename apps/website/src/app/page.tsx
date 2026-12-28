@@ -7,6 +7,7 @@ import { HowItWorks } from "@/components/how-it-works";
 import { UseCases } from "@/components/use-cases";
 import { Faq } from "@/components/faq";
 import { Footer } from "@/components/footer";
+import { SITE_URL } from "@/lib/site";
 // import { FeaturesFloat } from "@/components/features-float";
 // import { Architecture } from "@/components/architecture";
 
@@ -22,7 +23,7 @@ const jsonLd = {
     {
       "@type": "WebApplication",
       "name": "Nester",
-      "url": "https://nester.finance",
+      "url": SITE_URL,
       "applicationCategory": "FinanceApplication",
       "operatingSystem": "All",
       "description": "Decentralized savings and yield protocol built on Stellar/Soroban.",
