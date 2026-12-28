@@ -95,7 +95,10 @@ function CommandBlock({
     <div className="mb-5">
       {/* Command line */}
       <div className="flex items-center gap-2 mb-2">
-        <span className="text-emerald-400/70 text-[12px] font-mono flex-shrink-0 select-none">
+        <span
+          aria-hidden="true"
+          className="text-emerald-400/70 text-[12px] font-mono flex-shrink-0 select-none"
+        >
           $
         </span>
         <span className="text-[12px] font-mono text-white/60">
@@ -146,23 +149,24 @@ export function Footer() {
         >
           {/* Title bar */}
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-white/[0.06] bg-white/[0.02]">
-            <div className="flex gap-2">
+            <div className="flex gap-2" aria-hidden="true">
               <span className="w-3 h-3 rounded-full bg-[#ff5f57]" />
               <span className="w-3 h-3 rounded-full bg-[#febc2e]" />
               <span className="w-3 h-3 rounded-full bg-[#28c840]" />
             </div>
             <div className="flex-1 flex justify-center">
-              <span className="text-[10px] font-mono tracking-[0.15em] uppercase text-white/20">
+              <span className="text-[10px] font-mono tracking-[0.15em] uppercase text-white/60">
                 nester@protocol ~ /home
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <motion.span
+                aria-hidden="true"
                 animate={{ opacity: [0.3, 0.8, 0.3] }}
                 transition={{ duration: 2, repeat: Infinity }}
                 className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 inline-block"
               />
-              <span className="text-[9px] font-mono text-white/20">live</span>
+              <span className="text-[9px] font-mono text-white/60">live</span>
             </div>
           </div>
 
@@ -183,12 +187,12 @@ export function Footer() {
                   height={18}
                   className="rounded-md opacity-60"
                 />
-                <span className="text-[11px] font-mono text-white/25">
+                <span className="text-[11px] font-mono text-white/60">
                   Nester Protocol v1.0.0 — Decentralized savings &amp; yield
                   on Stellar
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-white/15 pl-[30px]">
+              <span className="text-[11px] font-mono text-white/60 pl-[30px]">
                 Type a command or click a link to navigate.
               </span>
             </motion.div>
@@ -209,9 +213,12 @@ export function Footer() {
                       <Link
                         key={item.name}
                         href={item.href}
-                        className="group flex items-center gap-2 text-[12px] font-mono text-white/40 hover:text-white/80 transition-colors duration-200 w-fit"
+                        className="group flex items-center gap-2 text-[12px] font-mono text-white/65 hover:text-white transition-colors duration-200 w-fit rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111111]"
                       >
-                        <span className="text-white/15 group-hover:text-emerald-400/60 transition-colors duration-200 select-none">
+                        <span
+                          aria-hidden="true"
+                          className="text-white/25 group-hover:text-emerald-400/70 transition-colors duration-200 select-none"
+                        >
                           &gt;
                         </span>
                         {item.name}
@@ -235,12 +242,15 @@ export function Footer() {
                   <Link
                     key={s.cmd}
                     href={s.href}
-                    className="group flex items-center gap-2 text-[12px] font-mono text-white/40 hover:text-white/80 transition-colors duration-200"
+                    className="group flex items-center gap-2 text-[12px] font-mono text-white/65 hover:text-white transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111111]"
                   >
-                    <span className="text-emerald-400/40 group-hover:text-emerald-400/80 transition-colors duration-200 select-none">
+                    <span
+                      aria-hidden="true"
+                      className="text-emerald-400/50 group-hover:text-emerald-400/80 transition-colors duration-200 select-none"
+                    >
                       $
                     </span>
-                    <span className="text-white/20 group-hover:text-white/50 transition-colors duration-200">
+                    <span className="text-white/65 group-hover:text-white transition-colors duration-200">
                       {s.cmd}
                     </span>
                   </Link>
@@ -249,7 +259,7 @@ export function Footer() {
             </CommandBlock>
 
             {/* Blinking cursor at the bottom */}
-            <div className="flex items-center gap-2 mt-4">
+            <div className="flex items-center gap-2 mt-4" aria-hidden="true">
               <span className="text-emerald-400/70 text-[12px] font-mono select-none">
                 $
               </span>
@@ -278,36 +288,37 @@ export function Footer() {
             height={20}
             className="rounded-lg opacity-30"
           />
-          <p className="text-[11px] font-mono tracking-[0.08em] text-black/25">
+          <p className="text-[11px] font-mono tracking-[0.08em] text-black/60">
             &copy; {new Date().getFullYear()} Nester Protocol
           </p>
         </div>
 
         <div className="flex items-center gap-4">
           <button
+            type="button"
             onClick={() => window.dispatchEvent(new Event("open-cookie-consent"))}
-            className="text-[11px] font-mono text-black/20 hover:text-black/50 transition-colors duration-200"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Preferences
           </button>
-          <span className="w-px h-3 bg-black/[0.12]" />
+          <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/20 hover:text-black/50 transition-colors duration-200"
+            href="/terms"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Terms
           </Link>
-          <span className="w-px h-3 bg-black/[0.12]" />
+          <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/20 hover:text-black/50 transition-colors duration-200"
+            href="/privacy"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Privacy
           </Link>
-          <span className="w-px h-3 bg-black/[0.12]" />
+          <span aria-hidden="true" className="w-px h-3 bg-black/[0.12]" />
           <Link
-            href="#"
-            className="text-[11px] font-mono text-black/20 hover:text-black/50 transition-colors duration-200"
+            href="/risk"
+            className="text-[11px] font-mono text-black/70 hover:text-black transition-colors duration-200 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f5f5f0]"
           >
             Risk
           </Link>

@@ -161,7 +161,7 @@ function BrowserChrome({ activeIdx }: { activeIdx: number }) {
 
       <div className="flex-1 flex items-center justify-center">
         <div className="flex items-center gap-1.5 bg-black/[0.05] border border-black/[0.07] rounded-lg px-4 py-1.5">
-          <span className="text-[9px] tracking-wider text-black/25 font-medium">
+          <span className="text-[9px] tracking-wider text-black/60 font-medium">
             nester.com/app
           </span>
         </div>
@@ -180,7 +180,7 @@ function BrowserChrome({ activeIdx }: { activeIdx: number }) {
             transition={{ duration: 1.2, repeat: Infinity }}
             className="w-1.5 h-1.5 rounded-full bg-black"
           />
-          <span className="text-[9px] font-bold tracking-[0.15em] uppercase text-black/30">
+          <span className="text-[9px] font-bold tracking-[0.15em] uppercase text-black/60">
             {String(activeIdx + 1).padStart(2, "0")} / 04
           </span>
         </motion.div>
@@ -218,12 +218,12 @@ function ScenarioNavigator({
                 }`}
               style={{ borderRadius: 0 }}
             >
-              <p className="text-[9px] font-bold tracking-[0.22em] uppercase text-black/25 mb-2 m-0">
+              <p className="text-[9px] font-bold tracking-[0.22em] uppercase text-black/60 mb-2 m-0">
                 {String(i + 1).padStart(2, "0")}
               </p>
 
               <p
-                className={`text-[12px] font-semibold leading-snug m-0 hidden lg:block transition-colors duration-200 ${isActive ? "text-black/85" : "text-black/30"
+                className={`text-[12px] font-semibold leading-snug m-0 hidden lg:block transition-colors duration-200 ${isActive ? "text-black/85" : "text-black/60"
                   }`}
                 style={{ fontFamily: "var(--font-space-grotesk, sans-serif)" }}
               >
@@ -231,7 +231,7 @@ function ScenarioNavigator({
               </p>
 
               <p
-                className={`text-[10px] font-semibold m-0 lg:hidden transition-colors duration-200 ${isActive ? "text-black/85" : "text-black/30"
+                className={`text-[10px] font-semibold m-0 lg:hidden transition-colors duration-200 ${isActive ? "text-black/85" : "text-black/60"
                   }`}
               >
                 {s.shortTag}
@@ -241,7 +241,7 @@ function ScenarioNavigator({
                 <motion.p
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  className="text-[11px] text-black/35 leading-relaxed mt-1.5 m-0 hidden lg:block"
+                  className="text-[11px] text-black/60 leading-relaxed mt-1.5 m-0 hidden lg:block"
                   style={{ fontFamily: "var(--font-inter, sans-serif)" }}
                 >
                   {s.subtitle}
@@ -364,7 +364,7 @@ function YieldScene({ playing }: { playing: boolean }) {
       >
         {/* Strategy Pills */}
         <div className="mb-4">
-          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 mb-3 m-0">
+          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 mb-3 m-0">
             Choose Strategy
           </p>
           <div className="grid grid-cols-3 gap-2">
@@ -385,7 +385,7 @@ function YieldScene({ playing }: { playing: boolean }) {
                   <p className="font-semibold text-black/70 m-0 mb-1">
                     {s.name}
                   </p>
-                  <p className="text-[10px] text-black/35 m-0">{s.apy}</p>
+                  <p className="text-[10px] text-black/60 m-0">{s.apy}</p>
                 </div>
               </motion.div>
             ))}
@@ -400,7 +400,7 @@ function YieldScene({ playing }: { playing: boolean }) {
             transition={{ duration: 0.4, ease: EASING }}
             className="mb-4"
           >
-            <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 block mb-2">
+            <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 block mb-2">
               Amount (USDC)
             </label>
             <div className="rounded-lg border border-black/[0.08] bg-white/70 px-4 py-3 font-mono text-[16px] text-black">
@@ -458,7 +458,7 @@ function YieldScene({ playing }: { playing: boolean }) {
                   </span>
                 </div>
 
-                <p className="text-[10px] text-black/50 mb-2">
+                <p className="text-[10px] text-black/60 mb-2">
                   Your share:{" "}
                   <span className="font-bold text-black">{p.share}</span>
                 </p>
@@ -476,18 +476,18 @@ function YieldScene({ playing }: { playing: boolean }) {
                     transition={{ duration: 0.8, ease: EASING }}
                   />
                 </div>
-                <p className="text-[9px] text-black/40 mb-1">
+                <p className="text-[9px] text-black/60 mb-1">
                   {p.pct}% allocation
                 </p>
 
                 {/* APY & Utilization */}
                 <div className="text-[10px] mb-2">
                   <div className="flex justify-between mb-1">
-                    <span className="text-black/50">APY</span>
+                    <span className="text-black/60">APY</span>
                     <span className="font-bold text-black">{p.apy}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-black/50">Util</span>
+                    <span className="text-black/60">Util</span>
                     <span className="font-bold text-black">{p.util}</span>
                   </div>
                 </div>
@@ -524,8 +524,10 @@ function YieldScene({ playing }: { playing: boolean }) {
                 </h4>
               </div>
               <button
+                type="button"
+                aria-label="Close protocol details"
                 onClick={() => setSelectedProtocol(-1)}
-                className="text-[16px] text-black/40 hover:text-black/60"
+                className="text-[16px] text-black/60 hover:text-black focus:outline-none focus-visible:ring-2 focus-visible:ring-black/50 rounded"
               >
                 ✕
               </button>
@@ -533,22 +535,22 @@ function YieldScene({ playing }: { playing: boolean }) {
 
             <div className="space-y-3 text-[10px]">
               <div className="bg-black/[0.02] rounded px-3 py-2">
-                <p className="text-black/40 m-0 mb-1">Total Value Locked</p>
+                <p className="text-black/60 m-0 mb-1">Total Value Locked</p>
                 <p className="text-[14px] font-bold text-black m-0">
                   $1.2B TVL
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="bg-black/[0.02] rounded px-2 py-2">
-                  <p className="text-black/40 m-0 mb-1">Risk Level</p>
+                  <p className="text-black/60 m-0 mb-1">Risk Level</p>
                   <p className="text-[12px] font-bold text-black m-0">Low</p>
                 </div>
                 <div className="bg-black/[0.02] rounded px-2 py-2">
-                  <p className="text-black/40 m-0 mb-1">Est. Gas Fee</p>
+                  <p className="text-black/60 m-0 mb-1">Est. Gas Fee</p>
                   <p className="text-[12px] font-bold text-black m-0">~$2.40</p>
                 </div>
               </div>
-              <p className="text-black/50 m-0 leading-relaxed">
+              <p className="text-black/60 m-0 leading-relaxed">
                 {PROTOCOLS[selectedProtocol].name} is a leading DeFi protocol
                 with strong security audits and established liquidity pools.
               </p>
@@ -565,7 +567,7 @@ function YieldScene({ playing }: { playing: boolean }) {
             className="rounded-lg border border-black/[0.08] bg-white/80 px-4 py-3 flex items-center justify-between"
           >
             <div>
-              <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 m-0 mb-1">
+              <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 m-0 mb-1">
                 Blended Return
               </p>
               <motion.p className="text-[18px] font-bold text-black m-0 tabular-nums">
@@ -573,7 +575,7 @@ function YieldScene({ playing }: { playing: boolean }) {
               </motion.p>
             </div>
             <div className="text-right">
-              <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 m-0 mb-1">
+              <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 m-0 mb-1">
                 Total APY
               </p>
               <p className="text-[16px] font-bold text-black m-0">10.1%</p>
@@ -721,14 +723,15 @@ function SavingsScene({ playing }: { playing: boolean }) {
                     <p className="text-[11px] font-semibold text-black/70 m-0 mb-1">
                       {g.name}
                     </p>
-                    <p className="text-[9px] text-black/40 m-0">
+                    <p className="text-[9px] text-black/60 m-0">
                       ${g.saved.toLocaleString()} / ${g.target.toLocaleString()}
                     </p>
                   </div>
                   <motion.div
+                    aria-hidden="true"
                     animate={{ rotate: selectedGoal === i ? 180 : 0 }}
                     transition={{ duration: 0.3, ease: EASING }}
-                    className="ml-3 flex-shrink-0 text-black/40"
+                    className="ml-3 flex-shrink-0 text-black/60"
                   >
                     ▼
                   </motion.div>
@@ -766,7 +769,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
               >
                 <div className="px-4 py-3 bg-white/60 space-y-3">
                   <div>
-                    <p className="text-[9px] text-black/40 m-0 mb-1">
+                    <p className="text-[9px] text-black/60 m-0 mb-1">
                       Target Amount
                     </p>
                     <p className="text-[13px] font-bold text-black m-0">
@@ -776,7 +779,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <p className="text-[9px] text-black/40 m-0 mb-1">
+                      <p className="text-[9px] text-black/60 m-0 mb-1">
                         Time Remaining
                       </p>
                       <p className="text-[11px] font-bold text-black m-0">
@@ -784,7 +787,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[9px] text-black/40 m-0 mb-1">
+                      <p className="text-[9px] text-black/60 m-0 mb-1">
                         Monthly Earn
                       </p>
                       <p className="text-[11px] font-bold text-black m-0">
@@ -793,7 +796,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
                     </div>
                   </div>
 
-                  <p className="text-[9px] text-black/50 m-0 leading-relaxed">
+                  <p className="text-[9px] text-black/60 m-0 leading-relaxed">
                     Saving towards {g.name}. Earn {g.token} tokens on your
                     savings while reaching your goal.
                   </p>
@@ -834,7 +837,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
             transition={{ duration: 0.4, ease: EASING }}
             className="rounded-lg border border-black/[0.08] bg-white/70 px-4 py-3"
           >
-            <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 block mb-2">
+            <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 block mb-2">
               Goal Title
             </label>
             <div className="border-b border-black/10 pb-2 mb-3 font-mono text-[13px] text-black">
@@ -848,7 +851,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
                 animate={{ opacity: 1 }}
                 transition={{ duration: 0.3 }}
               >
-                <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 block mb-2">
+                <label className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 block mb-2">
                   Target Amount
                 </label>
                 <div className="border-b border-black/10 pb-2 mb-3 font-mono text-[13px] text-black">
@@ -882,7 +885,7 @@ function SavingsScene({ playing }: { playing: boolean }) {
             <p className="text-[11px] font-semibold text-black/70 m-0 mb-1">
               New MacBook Pro
             </p>
-            <p className="text-[9px] text-black/40 m-0 mb-2">$0 / 2,500 XLM</p>
+            <p className="text-[9px] text-black/60 m-0 mb-2">$0 / 2,500 XLM</p>
             <div className="w-full h-[2px] bg-black/[0.07] rounded-full overflow-hidden">
               <motion.div
                 className="h-full"
@@ -1235,7 +1238,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
       >
         <div className="flex items-start justify-between mb-3">
           <div>
-            <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 m-0 mb-1">
+            <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 m-0 mb-1">
               Portfolio Total
             </p>
             <p
@@ -1251,7 +1254,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
               transition={{ duration: 1.4, repeat: Infinity }}
               className="w-1.5 h-1.5 rounded-full bg-black"
             />
-            <span className="text-[8px] font-bold tracking-[0.15em] uppercase text-black/35">
+            <span className="text-[8px] font-bold tracking-[0.15em] uppercase text-black/60">
               Live
             </span>
           </div>
@@ -1273,13 +1276,13 @@ function PortfolioScene({ playing }: { playing: boolean }) {
             >
               <div>
                 <p className="font-semibold text-black/70 m-0">{h.asset}</p>
-                <p className="text-black/40 m-0">{h.balance}</p>
+                <p className="text-black/60 m-0">{h.balance}</p>
               </div>
               <div className="text-right">
                 <p className="font-bold text-black tabular-nums m-0">
                   {h.value}
                 </p>
-                <p className="text-black/40 tabular-nums m-0">{h.change}</p>
+                <p className="text-black/60 tabular-nums m-0">{h.change}</p>
               </div>
             </motion.div>
           ))}
@@ -1346,7 +1349,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
           transition={{ duration: 0.4, ease: EASING }}
           className="rounded-lg border border-black/[0.08] bg-white/70 px-4 py-3 mb-4"
         >
-          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 m-0 mb-2">
+          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 m-0 mb-2">
             Risk Assessment
           </p>
           <div className="flex items-end gap-3">
@@ -1354,7 +1357,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
               <p className="text-[20px] font-bold text-black m-0 tabular-nums">
                 {riskScore}
               </p>
-              <p className="text-[9px] text-black/50 m-0">/ 100</p>
+              <p className="text-[9px] text-black/60 m-0">/ 100</p>
             </div>
             <div className="flex-1">
               <div className="w-full h-[3px] bg-black/[0.07] rounded-full overflow-hidden">
@@ -1369,7 +1372,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
                   transition={{ duration: 1.0, ease: EASING }}
                 />
               </div>
-              <p className="text-[8px] text-black/40 mt-1">MODERATE RISK</p>
+              <p className="text-[8px] text-black/60 mt-1">MODERATE RISK</p>
             </div>
           </div>
         </motion.div>
@@ -1378,7 +1381,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
       {/* Performance highlights */}
       {seq >= 5 && (
         <div className="space-y-2">
-          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/25 m-0 mb-2">
+          <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-black/60 m-0 mb-2">
             Performance
           </p>
           {recommendations
@@ -1397,7 +1400,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
                         ? "bg-black/8 text-black/80"
                         : rec.priority === "MEDIUM"
                           ? "bg-black/4 text-black/60"
-                          : "bg-black/3 text-black/50"
+                          : "bg-black/3 text-black/60"
                       }`}
                   >
                     {rec.priority}
@@ -1406,7 +1409,7 @@ function PortfolioScene({ playing }: { playing: boolean }) {
                     <p className="text-[11px] font-semibold text-black/75 m-0 mb-0.5">
                       {rec.title}
                     </p>
-                    <p className="text-[9px] text-black/40 m-0">{rec.impact}</p>
+                    <p className="text-[9px] text-black/60 m-0">{rec.impact}</p>
                   </div>
                 </div>
               </motion.div>
@@ -1508,7 +1511,7 @@ export function UseCases() {
           <div className="flex items-center gap-2 mb-6">
             <span className="w-6 h-[1px] bg-black/20" />
             <p
-              className="text-[10px] font-bold tracking-[0.25em] uppercase text-black/30 m-0"
+              className="text-[10px] font-bold tracking-[0.25em] uppercase text-black/60 m-0"
               style={{ fontFamily: "var(--font-space-grotesk, sans-serif)" }}
             >
               How It All Works
