@@ -25,13 +25,15 @@ interface Props {
   transactions: Transaction[];
   loading: boolean;
   error?: string;
+  /** Support correlation ID shown in small print with the error. */
+  errorRequestId?: string;
   onExportCsv: () => void;
   onExportPdf: () => void;
   /** True while the totals the statement needs are missing. */
   pdfDisabled?: boolean;
 }
 
-const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExportCsv, onExportPdf, pdfDisabled }) => {
+const TransactionTable: React.FC<Props> = ({ transactions, loading, error, errorRequestId, onExportCsv, onExportPdf, pdfDisabled }) => {
   const renderStatus = (status: Transaction['status']) => {
     const colors = {
       Confirmed: 'bg-green-100 text-green-800',
@@ -60,8 +62,13 @@ const TransactionTable: React.FC<Props> = ({ transactions, loading, error, onExp
 
   if (error) {
     return (
-      <div role="alert" data-testid="history-error" className="flex items-center justify-center py-12 text-red-500">
-        <AlertTriangle className="mr-2 h-5 w-5" /> {error}
+      <div role="alert" data-testid="history-error" className="flex flex-col items-center justify-center py-12 text-red-500">
+        <div className="flex items-center">
+          <AlertTriangle className="mr-2 h-5 w-5" /> {error}
+        </div>
+        {errorRequestId && (
+          <p className="mt-1 text-xs text-gray-500">Request ID: {errorRequestId}</p>
+        )}
       </div>
     );
   }

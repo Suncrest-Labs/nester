@@ -9,7 +9,10 @@ import { formatAssetTotals, formatStatementPeriod } from "@/lib/activity-totals"
 import { activityApi } from "@/lib/api/activity";
 import { exportPdf } from "@/lib/export/pdf";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/dashboard/history",
+}));
 vi.mock("@/components/app-shell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -21,7 +24,13 @@ vi.mock("@/components/auth-provider", () => ({
 }));
 vi.mock("@/hooks/useVaults", () => ({ useVaults: () => ({ vaults: [] }) }));
 vi.mock("@/lib/export/pdf", () => ({ exportPdf: vi.fn() }));
-vi.mock("@/lib/api/activity", () => ({ activityApi: { summary: vi.fn() } }));
+vi.mock("@/lib/api/activity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/activity")>();
+  return {
+    ...actual,
+    activityApi: { ...actual.activityApi, summary: vi.fn() },
+  };
+});
 
 const SUMMARY = [
   { asset: "USDC", deposited: "1250.0000000", withdrawn: "40.5", yield: "0" },

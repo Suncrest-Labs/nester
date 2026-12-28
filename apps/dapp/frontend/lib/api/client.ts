@@ -135,14 +135,14 @@ async function performRefresh(): Promise<{ access_token: string }> {
 
 export async function apiRequest<T>(
   path: string,
-  init?: RequestInit,
+  init?: RequestInit & { raw?: boolean },
 ): Promise<T> {
   return apiFetch<T>(path, init);
 }
 
 async function apiFetch<T>(
   path: string,
-  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean },
+  init?: RequestInit & { skipAuth?: boolean; _isRetry?: boolean; raw?: boolean },
 ): Promise<T> {
   const headers: Record<string, string> = {
     // Omit Content-Type for FormData bodies (e.g. KYC document uploads) so
@@ -215,6 +215,16 @@ async function apiFetch<T>(
       json?.error?.message ??
         `API error ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`,
     );
+  }
+
+  // Endpoints that answer with an empty body (204) or with a bare payload
+  // instead of the { success, data } envelope opt out of envelope handling.
+  if (init?.raw) {
+    return json as unknown as T;
+  }
+
+  if (!json && !body.trim()) {
+    return undefined as T;
   }
 
   if (!json?.success) {
