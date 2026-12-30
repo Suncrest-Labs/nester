@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,18 +12,24 @@ import (
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/projection"
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/savingsgoal"
 	"github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
-	"github.com/suncrestlabs/nester/apps/api/internal/service"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
 
+type projectionServicer interface {
+	CalculateCompoundProjection(ctx context.Context, input projection.ProjectionInput) (*projection.ProjectionOutput, error)
+	CalculateVaultProjection(ctx context.Context, input projection.VaultProjectionInput) (*projection.ProjectionOutput, error)
+	SimulateVaultProjection(ctx context.Context, userID uuid.UUID, input projection.SimulationInput) (*projection.SimulationOutput, error)
+}
+
 // ProjectionHandler handles compound interest projection endpoints
 type ProjectionHandler struct {
-	service *service.ProjectionService
+	service    projectionServicer
+	vaultOwner VaultOwnershipChecker
 }
 
 // NewProjectionHandler creates a new projection handler
-func NewProjectionHandler(service *service.ProjectionService) *ProjectionHandler {
-	return &ProjectionHandler{service: service}
+func NewProjectionHandler(service projectionServicer, vaultOwner VaultOwnershipChecker) *ProjectionHandler {
+	return &ProjectionHandler{service: service, vaultOwner: vaultOwner}
 }
 
 // Register registers the projection routes
@@ -127,11 +134,8 @@ func (h *ProjectionHandler) calculateGenericProjection(w http.ResponseWriter, r 
 
 // calculateVaultProjection handles GET /api/v1/vaults/{id}/projection
 func (h *ProjectionHandler) calculateVaultProjection(w http.ResponseWriter, r *http.Request) {
-	// Parse vault ID
-	vaultIDStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(vaultIDStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -175,19 +179,6 @@ func (h *ProjectionHandler) calculateVaultProjection(w http.ResponseWriter, r *h
 		apyOverride = &apy
 	}
 
-	// Verify user has access to this vault (basic auth check)
-	user, ok := auth.GetUserFromContext(r.Context())
-	if !ok {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "authentication required"))
-		return
-	}
-
-	_, err = uuid.Parse(user.ID)
-	if err != nil {
-		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "invalid user ID"))
-		return
-	}
-
 	input := projection.VaultProjectionInput{
 		VaultID:           vaultID,
 		Deposit:           deposit,
@@ -205,9 +196,6 @@ func (h *ProjectionHandler) calculateVaultProjection(w http.ResponseWriter, r *h
 		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "CALCULATION_ERROR", err.Error()))
 		return
 	}
-
-	// Additional auth check: ensure vault belongs to user (if needed)
-	// This would require updating the service to return vault info or checking permissions
 
 	response.WriteJSON(w, http.StatusOK, response.OK(result))
 }

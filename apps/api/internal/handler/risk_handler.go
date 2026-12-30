@@ -1,19 +1,28 @@
 package handler
 
 import (
+	"context"
 	"net/http"
+
+	"github.com/google/uuid"
 
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
 	"github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
 
+type RiskServicer interface {
+	Score(ctx context.Context, vaultID uuid.UUID) (*services.RiskScore, error)
+	GetHistory(ctx context.Context, vaultID uuid.UUID, limit int) (*services.RiskScoreHistory, error)
+	ScoreOnDemand(ctx context.Context, vaultID uuid.UUID) (*services.RiskScore, error)
+}
+
 type RiskHandler struct {
-	riskService *services.RiskService
+	riskService RiskServicer
 	vaultOwner  VaultOwnershipChecker
 }
 
-func NewRiskHandler(riskService *services.RiskService, vaultOwner VaultOwnershipChecker) *RiskHandler {
+func NewRiskHandler(riskService RiskServicer, vaultOwner VaultOwnershipChecker) *RiskHandler {
 	return &RiskHandler{
 		riskService: riskService,
 		vaultOwner:  vaultOwner,

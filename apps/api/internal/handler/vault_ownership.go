@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	"github.com/suncrestlabs/nester/apps/api/internal/auth"
 	vaultdom "github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
+	"github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
 
@@ -66,7 +68,16 @@ func requireVaultOwner(w http.ResponseWriter, r *http.Request, vaultOwner VaultO
 	}
 
 	ownerID, err := vaultOwner.OwnerIDForVault(r.Context(), vaultID)
-	if err != nil || ownerID != userID {
+	if err != nil {
+		if errors.Is(err, vaultdom.ErrVaultNotFound) {
+			response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "NOT_FOUND", "vault not found"))
+			return uuid.Nil, false
+		}
+		logger.FromContext(r.Context()).Error("failed to verify vault ownership", "error", err, "vault_id", vaultID)
+		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error"))
+		return uuid.Nil, false
+	}
+	if ownerID != userID {
 		response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "NOT_FOUND", "vault not found"))
 		return uuid.Nil, false
 	}

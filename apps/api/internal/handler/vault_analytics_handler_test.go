@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	vaultdom "github.com/suncrestlabs/nester/apps/api/internal/domain/vault"
 	"github.com/suncrestlabs/nester/apps/api/internal/service"
 )
 
@@ -40,10 +41,20 @@ func (f *fakeDriftQuerier) GetDriftState(_ context.Context, _ uuid.UUID) (servic
 }
 
 type fakeVaultOwnerChecker struct {
-	ownerID uuid.UUID
+	ownerID         uuid.UUID
+	err             error
+	expectedVaultID uuid.UUID
+	lastVaultID     uuid.UUID
 }
 
-func (f *fakeVaultOwnerChecker) OwnerIDForVault(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
+func (f *fakeVaultOwnerChecker) OwnerIDForVault(_ context.Context, vaultID uuid.UUID) (uuid.UUID, error) {
+	f.lastVaultID = vaultID
+	if f.expectedVaultID != uuid.Nil && vaultID != f.expectedVaultID {
+		return uuid.Nil, vaultdom.ErrVaultNotFound
+	}
+	if f.err != nil {
+		return uuid.Nil, f.err
+	}
 	return f.ownerID, nil
 }
 
@@ -169,3 +180,71 @@ func TestVaultAnalyticsHandler_RejectsInvalidPeriod(t *testing.T) {
 type assertHandlerErr string
 
 func (e assertHandlerErr) Error() string { return string(e) }
+
+func TestVaultAnalyticsHandler_VerifiesRequestedVaultIDAndLookupErrors(t *testing.T) {
+	ownerID := uuid.New()
+	vaultID := uuid.New()
+
+	t.Run("passes path vault ID to ownership checker", func(t *testing.T) {
+		checker := &fakeVaultOwnerChecker{ownerID: ownerID, expectedVaultID: vaultID}
+		mux := http.NewServeMux()
+		NewVaultAnalyticsHandler(&fakeAnalyticsQuerier{}, nil, checker).Register(mux)
+		server := httptest.NewServer(fakeAuthMiddleware(ownerID)(mux))
+		defer server.Close()
+
+		resp, err := http.Get(server.URL + "/api/v1/vaults/" + vaultID.String() + "/analytics")
+		if err != nil {
+			t.Fatalf("GET analytics: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+		if checker.lastVaultID != vaultID {
+			t.Fatalf("expected OwnerIDForVault(%s), got %s", vaultID, checker.lastVaultID)
+		}
+
+		wrongResp, err := http.Get(server.URL + "/api/v1/vaults/" + uuid.New().String() + "/analytics")
+		if err != nil {
+			t.Fatalf("GET wrong vault analytics: %v", err)
+		}
+		defer wrongResp.Body.Close()
+		if wrongResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 when vault ID does not match, got %d", wrongResp.StatusCode)
+		}
+	})
+
+	t.Run("returns 404 when vault is missing", func(t *testing.T) {
+		checker := &fakeVaultOwnerChecker{ownerID: ownerID, err: vaultdom.ErrVaultNotFound}
+		mux := http.NewServeMux()
+		NewVaultAnalyticsHandler(&fakeAnalyticsQuerier{}, nil, checker).Register(mux)
+		server := httptest.NewServer(fakeAuthMiddleware(ownerID)(mux))
+		defer server.Close()
+
+		resp, err := http.Get(server.URL + "/api/v1/vaults/" + vaultID.String() + "/analytics")
+		if err != nil {
+			t.Fatalf("GET analytics: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 for ErrVaultNotFound, got %d", resp.StatusCode)
+		}
+	})
+
+	t.Run("returns 500 on repository lookup failure", func(t *testing.T) {
+		checker := &fakeVaultOwnerChecker{ownerID: ownerID, err: assertHandlerErr("db connection lost")}
+		mux := http.NewServeMux()
+		NewVaultAnalyticsHandler(&fakeAnalyticsQuerier{}, nil, checker).Register(mux)
+		server := httptest.NewServer(fakeAuthMiddleware(ownerID)(mux))
+		defer server.Close()
+
+		resp, err := http.Get(server.URL + "/api/v1/vaults/" + vaultID.String() + "/analytics")
+		if err != nil {
+			t.Fatalf("GET analytics: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("expected 500 for lookup error, got %d", resp.StatusCode)
+		}
+	})
+}

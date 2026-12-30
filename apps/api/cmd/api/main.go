@@ -755,7 +755,7 @@ func run() error {
 		postgres.NewSavingsGoalRepository(db),
 		postgres.NewSavingsScheduleRepository(db),
 	)
-	projectionHandler := handler.NewProjectionHandler(projectionService)
+	projectionHandler := handler.NewProjectionHandler(projectionService, handler.NewVaultOwnerAdapter(vaultRepository))
 
 	contractReader := stellarpkg.NewContractReader(
 		cfg.Stellar().RPCURL(),
