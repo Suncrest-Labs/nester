@@ -1,21 +1,31 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/google/uuid"
+
 	"github.com/suncrestlabs/nester/apps/api/internal/services"
 	"github.com/suncrestlabs/nester/apps/api/pkg/logger"
 	"github.com/suncrestlabs/nester/apps/api/pkg/response"
 )
 
-type RiskHandler struct {
-	riskService *services.RiskService
+type RiskServicer interface {
+	Score(ctx context.Context, vaultID uuid.UUID) (*services.RiskScore, error)
+	GetHistory(ctx context.Context, vaultID uuid.UUID, limit int) (*services.RiskScoreHistory, error)
+	ScoreOnDemand(ctx context.Context, vaultID uuid.UUID) (*services.RiskScore, error)
 }
 
-func NewRiskHandler(riskService *services.RiskService) *RiskHandler {
+type RiskHandler struct {
+	riskService RiskServicer
+	vaultOwner  VaultOwnershipChecker
+}
+
+func NewRiskHandler(riskService RiskServicer, vaultOwner VaultOwnershipChecker) *RiskHandler {
 	return &RiskHandler{
 		riskService: riskService,
+		vaultOwner:  vaultOwner,
 	}
 }
 
@@ -26,10 +36,8 @@ func (h *RiskHandler) Register(mux *http.ServeMux) {
 }
 
 func (h *RiskHandler) getVaultRisk(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -48,10 +56,8 @@ func (h *RiskHandler) getVaultRisk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RiskHandler) getRiskHistory(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 
@@ -72,10 +78,8 @@ func (h *RiskHandler) getRiskHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RiskHandler) refreshRiskScore(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("id")
-	vaultID, err := uuid.Parse(idStr)
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("invalid vault ID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 

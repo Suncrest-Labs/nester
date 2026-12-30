@@ -25,15 +25,16 @@ type DriftStateQuerier interface {
 
 // VaultAnalyticsHandler serves GET /api/v1/vaults/{id}/analytics.
 type VaultAnalyticsHandler struct {
-	svc   VaultAnalyticsQuerier
-	drift DriftStateQuerier
+	svc        VaultAnalyticsQuerier
+	drift      DriftStateQuerier
+	vaultOwner VaultOwnershipChecker
 }
 
 // NewVaultAnalyticsHandler builds a VaultAnalyticsHandler. drift may be nil
 // (e.g. in tests, or if the drift detector isn't wired up), in which case
 // the response's "drift" field is simply omitted.
-func NewVaultAnalyticsHandler(svc VaultAnalyticsQuerier, drift DriftStateQuerier) *VaultAnalyticsHandler {
-	return &VaultAnalyticsHandler{svc: svc, drift: drift}
+func NewVaultAnalyticsHandler(svc VaultAnalyticsQuerier, drift DriftStateQuerier, vaultOwner VaultOwnershipChecker) *VaultAnalyticsHandler {
+	return &VaultAnalyticsHandler{svc: svc, drift: drift, vaultOwner: vaultOwner}
 }
 
 func (h *VaultAnalyticsHandler) Register(mux *http.ServeMux) {
@@ -41,9 +42,8 @@ func (h *VaultAnalyticsHandler) Register(mux *http.ServeMux) {
 }
 
 func (h *VaultAnalyticsHandler) analytics(w http.ResponseWriter, r *http.Request) {
-	vaultID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("vault id must be a valid UUID"))
+	vaultID, ok := requireVaultOwner(w, r, h.vaultOwner)
+	if !ok {
 		return
 	}
 

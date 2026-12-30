@@ -565,6 +565,10 @@ func (h *VaultHandler) getMyPosition(w http.ResponseWriter, r *http.Request) {
 	}
 	r = withMoneyPathFields(r, "vault_id", vaultID.String())
 
+	if !h.requireVaultOwner(w, r, vaultID) {
+		return
+	}
+
 	user, ok := auth.GetUserFromContext(r.Context())
 	if !ok {
 		response.WriteJSON(w, http.StatusUnauthorized, response.Err(http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized"))
@@ -899,6 +903,10 @@ func (h *VaultHandler) previewDeposit(w http.ResponseWriter, r *http.Request) {
 	}
 	r = withMoneyPathFields(r, "vault_id", vaultID.String())
 
+	if !h.requireVaultOwner(w, r, vaultID) {
+		return
+	}
+
 	amountStr := r.URL.Query().Get("amount")
 	if amountStr == "" {
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("amount is required"))
@@ -935,6 +943,10 @@ func (h *VaultHandler) previewWithdraw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = withMoneyPathFields(r, "vault_id", vaultID.String())
+
+	if !h.requireVaultOwner(w, r, vaultID) {
+		return
+	}
 
 	sharesStr := r.URL.Query().Get("shares")
 	if sharesStr == "" {

@@ -72,7 +72,7 @@ func (h *FairExitHandler) resolveOwnedVaultContract(w http.ResponseWriter, r *ht
 	}
 
 	if v.UserID.String() != user.ID {
-		response.WriteJSON(w, http.StatusForbidden, response.Err(http.StatusForbidden, "FORBIDDEN", "forbidden"))
+		response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "NOT_FOUND", "vault not found"))
 		return "", false
 	}
 
